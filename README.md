@@ -67,6 +67,11 @@ The parallel port is 5 V TTL and the ESP32 is **not** 5 V tolerant, so every sig
 through a level shifter: two **74LVC245** (5 V → 3.3 V, powered from 3.3 V) for the signals from
 the computer, and one **74HCT245** (3.3 V → 5 V, powered from 5 V) for the signals back to it.
 
+The emulator takes the printer's place, so fit a **36-way Centronics female socket**
+(a "printer-side" panel or PCB socket) and plug in the computer's existing printer cable. The
+pin numbers below are the Centronics pins as used on the LX-80 itself (manual, appendix I).
+For a computer with a DB-25 port the cable maps the signals across; see the pin table above.
+
 ESP32 connections below use the labels printed on 30-pin DevKit boards (`D26` = GPIO26,
 `3V3`, `VIN`, `GND`). The order of the header pins differs between board makers, so go by the
 printed labels rather than by position.
@@ -74,7 +79,7 @@ printed labels rather than by position.
 ### Data lines: U1, 74LVC245 (VCC = 3.3 V)
 
 ```
- DB-25 (computer)              U1  74LVC245                       ESP32 DevKit
+ Centronics-36 socket          U1  74LVC245                       ESP32 DevKit
                          ┌────────────────────────┐
               3V3 ───────┤ 1  DIR          VCC 20 ├─────── 3V3   (+100 nF to GND)
  pin 2  D0 ──────────────┤ 2  A1            /OE 19├─────── GND
@@ -92,11 +97,11 @@ printed labels rather than by position.
 ### Control inputs: U2, 74LVC245 (VCC = 3.3 V)
 
 ```
- DB-25 (computer)                  U2  74LVC245                   ESP32 DevKit
+ Centronics-36 socket              U2  74LVC245                   ESP32 DevKit
                              ┌────────────────────────┐
                   3V3 ───────┤ 1  DIR          VCC 20 ├─── 3V3   (+100 nF to GND)
  pin 1  /STROBE ──────●──────┤ 2  A1            /OE 19├─── GND
- pin 16 /INIT ────────●──────┤ 3  A2            B1  18├──────────────────── D13
+ pin 31 /INIT ────────●──────┤ 3  A2            B1  18├──────────────────── D13
  pin 14 /AUTOFEED ────●──────┤ 4  A3            B2  17├──────────────────── D4
                       │      │ 5  A4            B3  16├──────────────────── D22
                  4.7 kΩ to   │ 6  A5            B4  15├── not connected
@@ -114,7 +119,7 @@ the emulator does not see phantom data or resets.
 ### Status outputs: U3, 74HCT245 (VCC = 5 V)
 
 ```
- ESP32 DevKit                      U3  74HCT245                   DB-25 (computer)
+ ESP32 DevKit                      U3  74HCT245                   Centronics-36 socket
                              ┌────────────────────────┐
             VIN (5 V) ───────┤ 1  DIR          VCC 20 ├─── VIN (5 V)  (+100 nF to GND)
  D16  BUSY ──────────────────┤ 2  A1            /OE 19├─── GND
@@ -122,7 +127,7 @@ the emulator does not see phantom data or resets.
  D18  PE ────────────────────┤ 4  A3            B2  17├──────────────────── pin 10 /ACK
  D19  SLCT ──────────────────┤ 5  A4            B3  16├──────────────────── pin 12 PE
  D21  /ERROR ────────────────┤ 6  A5            B4  15├──────────────────── pin 13 SLCT
-                  GND ───────┤ 7  A6            B5  14├──────────────────── pin 15 /ERROR
+                  GND ───────┤ 7  A6            B5  14├──────────────────── pin 32 /ERROR
                   GND ───────┤ 8  A7            B6  13├── not connected
                   GND ───────┤ 9  A8            B7  12├── not connected
                   GND ───────┤ 10 GND           B8  11├── not connected
@@ -132,7 +137,9 @@ the emulator does not see phantom data or resets.
 ### Ground, power and the rest
 
 ```
- DB-25 pins 18-25 (GND) ─────────────────────────── ESP32 GND  (and GND of U1, U2, U3)
+ Centronics pins 16, 19-30, 33 (GND) ────────────── ESP32 GND  (and GND of U1, U2, U3)
+ Centronics pin 17 (chassis) ─────────────────────── cable shield / enclosure, if metal
+ Centronics pins 18, 34, 35, 36 ─────────────────── not connected
 
  D25 (sound) ──── 1 µF ────► amplifier input (PAM8403 / LM386 module) ──► speaker
  GND ──────────────────────► amplifier ground
@@ -142,7 +149,7 @@ the emulator does not see phantom data or resets.
 ```
 
 * Power the board from USB (or 5 V into `VIN`); `VIN` then carries 5 V for U3. Never power
-  anything from the parallel port.
+  anything from the parallel port, and leave Centronics pin 18 (+5 V on a real printer) unconnected.
 * The 1 kΩ resistors on `D5` and `D14` matter: those two pins briefly drive a signal while the
   ESP32 boots, and the resistor stops them fighting the level shifter. Anything from 330 Ω to
   1 kΩ will do.
