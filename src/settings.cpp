@@ -22,6 +22,7 @@ void settingsLoad() {
     s.saveText = p.getBool("txt", true);
     s.saveRaw = p.getBool("raw", false);
     s.crop = p.getBool("crop", false);
+    s.topOffset = p.getUChar("tofs", 54);
     s.jobTimeout = p.getUShort("jobto", 10);
 
     s.sound = p.getBool("snd", false);
@@ -54,6 +55,7 @@ void settingsSave() {
     p.putBool("txt", s.saveText);
     p.putBool("raw", s.saveRaw);
     p.putBool("crop", s.crop);
+    p.putUChar("tofs", s.topOffset);
     p.putUShort("jobto", s.jobTimeout);
     p.putBool("snd", s.sound);
     p.putUChar("vol", s.volume);

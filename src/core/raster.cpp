@@ -21,6 +21,7 @@ void Raster::reset() {
 }
 
 void Raster::dot(float x240, int y) {
+    y += topOffset_;
     if (y < base_) return;  // row already streamed out
     if (y + 3 > base_ + BAND_ROWS) emitUntil(y + 3 - BAND_ROWS);
 
@@ -38,6 +39,8 @@ void Raster::dot(float x240, int y) {
     }
 }
 
+// Rows above y + topOffset are final as well, but keeping the extra rows in
+// the band means a page break can never have been streamed past already.
 void Raster::releaseAbove(int y) { emitUntil(y); }
 
 void Raster::emitUntil(int row) {

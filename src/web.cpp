@@ -171,6 +171,7 @@ static void handleGetSettings() {
     j += ",\"saveText\":" + String(b(s.saveText));
     j += ",\"saveRaw\":" + String(b(s.saveRaw));
     j += ",\"crop\":" + String(b(s.crop));
+    j += ",\"topOffset\":" + String(s.topOffset);
     j += ",\"jobTimeout\":" + String(s.jobTimeout);
     j += ",\"sound\":" + String(b(s.sound));
     j += ",\"volume\":" + String(s.volume);
@@ -202,6 +203,7 @@ static void handlePostSettings() {
     s.saveText = argBool("saveText", s.saveText);
     s.saveRaw = argBool("saveRaw", s.saveRaw);
     s.crop = argBool("crop", s.crop);
+    s.topOffset = argInt("topOffset", s.topOffset, 0, 108);
     s.jobTimeout = argInt("jobTimeout", s.jobTimeout, 1, 3600);
     s.sound = argBool("sound", s.sound);
     s.volume = argInt("volume", s.volume, 0, 100);

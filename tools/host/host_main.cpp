@@ -2,11 +2,12 @@
 // Copyright (c) 2026 Steve Crozier
 // Host-side test harness: runs the emulation core on a PC.
 //
-//   lx80host [-b] [-c] [input.prn] [outprefix]
+//   lx80host [-b] [-c] [-t rows] [input.prn] [outprefix]
 //
 // Without an input file the built-in self-test page is printed.
 // Writes <outprefix>_pNN.png (or .bmp with -b) and <outprefix>.txt.
 // -c crops pages after the last printed line.
+// -t rows sets the paper above top of form in 1/216 inch (default 54 = 1/4 inch).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -74,10 +75,12 @@ public:
 
 int main(int argc, char** argv) {
     bool bmp = false, crop = false;
+    int topOffset = 54;
     std::vector<std::string> pos;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-b")) bmp = true;
         else if (!strcmp(argv[i], "-c")) crop = true;
+        else if (!strcmp(argv[i], "-t") && i + 1 < argc) topOffset = atoi(argv[++i]);
         else pos.push_back(argv[i]);
     }
     std::string data;
@@ -100,6 +103,7 @@ int main(int argc, char** argv) {
     FilePages pages(prefix, bmp);
     raster.setListener(&pages);
     raster.setCrop(crop);
+    raster.setTopOffset(topOffset);
 
     StdioSink textFile(prefix + ".txt");
     TextWriter text;

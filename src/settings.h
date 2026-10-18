@@ -22,6 +22,7 @@ struct Settings {
     bool saveText = true;
     bool saveRaw = false;
     bool crop = false;
+    uint8_t topOffset = 54;  // paper above top of form, 1/216 inch (54 = 0.25 inch)
     uint16_t jobTimeout = 10;  // seconds without data that end a print job
 
     // sound

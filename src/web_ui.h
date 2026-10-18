@@ -92,6 +92,7 @@ dialog::backdrop{background:#0008}
 <label class="check"><input type="checkbox" name="saveText"><span>Save text (.txt)</span></label>
 <label class="check"><input type="checkbox" name="saveRaw"><span>Save raw printer data (.prn)</span></label>
 <label class="check"><input type="checkbox" name="crop"><span>Crop page images after the last printed line</span></label>
+<label class="field"><span>Paper above the first print line (top-of-form offset)</span><select name="topOffset"><option value="0">None (first line at the top edge)</option><option value="36">1/6 inch (one line)</option><option value="54">1/4 inch</option><option value="72">1/3 inch (two lines)</option><option value="108">1/2 inch (three lines)</option></select></label>
 <label class="field"><span>Job ends after idle time (seconds)</span><input type="number" name="jobTimeout" min="1" max="3600"></label>
 </div></fieldset></div>
 <div class="card"><fieldset><legend>Sound</legend><div class="grid">

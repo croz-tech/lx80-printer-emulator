@@ -114,6 +114,7 @@ static void startJob() {
     jSaveText = s.saveText;
     jSaveRaw = s.saveRaw;
     raster.setCrop(s.crop);
+    raster.setTopOffset(s.topOffset);
 
     waitForSpace(MIN_FREE_BYTES);
     jobNumber = settingsNextJobNumber();

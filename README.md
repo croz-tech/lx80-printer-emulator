@@ -104,6 +104,7 @@ If the saved network cannot be joined (wrong password, or away from home), the
 | Save text | `jobNNNNN.txt`: printed characters with layout, form feeds become `\f` |
 | Save raw | `jobNNNNN.prn`: the exact bytes received |
 | Crop | end each page image ¼" below the last printed line instead of the full form length |
+| Top-of-form offset | paper above the first print line in each page image (default ¼"; 0, 1/6", 1/3" or ½" also available). Each image is still exactly one form long, so on a full 66-line form the last line or two continue on the next image, just as they would cross the perforation on real paper. Use 0 for such documents. |
 | Job idle time | a job (one set of files) ends after this many seconds without data |
 | Sound / volume / real speed | printer noise on GPIO25; real speed throttles the host to LX-80 speed |
 | DIP switches | character set, 11"/12" forms, NLQ, condensed, auto LF, slashed zero, beeper, DC1/DC3 |
