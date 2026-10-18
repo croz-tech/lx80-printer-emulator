@@ -39,7 +39,7 @@ from a web browser.
 | Signal            | Direction    | ESP32 GPIO | DB-25 (PC) | Centronics-36 |
 |-------------------|--------------|-----------:|-----------:|--------------:|
 | /STROBE           | host → ESP32 | 13         | 1          | 1             |
-| D0 … D7           | host → ESP32 | 36, 39, 34, 35, 32, 33, 27, 14 | 2 … 9 | 2 … 9 |
+| D0 … D7           | host → ESP32 | 26, 5, 34, 35, 32, 33, 27, 14 | 2 … 9 | 2 … 9 |
 | /ACKNLG           | ESP32 → host | 17         | 10         | 10            |
 | BUSY              | ESP32 → host | 16         | 11         | 11            |
 | PE (paper end)    | ESP32 → host | 18         | 12         | 12            |
@@ -52,8 +52,14 @@ from a web browser.
 | Status LED        | output       | 2 (on-board LED) |      |               |
 | Wi-Fi reset button| input        | 23 to GND (and BOOT / GPIO0) | |          |
 
-The pins are defined in `src/config.h`. GPIO 16/17 are used, so the board must be a
+The pins are defined in `src/config.h`. All of them are available on the common 30-pin
+DevKit boards as well as the 38-pin ones. GPIO 16/17 are used, so the board must be a
 WROOM module without PSRAM (WROVER modules use those pins for PSRAM).
+
+GPIO12 is deliberately left unused. It selects the flash voltage at reset, so if a data line
+held it high the ESP32 would fail to boot. GPIO5 and GPIO14 briefly output a signal while the
+ESP32 boots. Fit a 330 Ω-1 kΩ series resistor between the level shifter and each of these two
+pins so the two outputs can't fight during that moment.
 
 ## Level shifting (required)
 
@@ -62,7 +68,7 @@ The parallel port is 5 V TTL and the ESP32 is **not** 5 V tolerant.
 ```
  Host (DB-25)                3.3 V                                ESP32
  /STROBE, D0-D7,     ┌──────────────────┐
- /INIT, /AUTOFEED ──►│ 74LVC245 (x2)     │──► GPIO 13, 36,39,34,35,32,33,27,14, 4, 22
+ /INIT, /AUTOFEED ──►│ 74LVC245 (x2)     │──► GPIO 13, 26,5,34,35,32,33,27,14, 4, 22
    (11 signals)      │ VCC = 3.3 V       │     (LVC inputs tolerate 5 V)
                      │ DIR = high, /OE=GND│
                      └──────────────────┘

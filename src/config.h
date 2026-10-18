@@ -9,9 +9,11 @@
 #define FIRMWARE_VERSION "1.0.0"
 
 // ---- Parallel port inputs (host -> printer) -------------------------------
-// GPIO34..39 are input-only, which suits data lines.
-#define PIN_D0 36
-#define PIN_D1 39
+// Chosen to suit 30-pin DevKits, which do not expose GPIO36/39. GPIO12 is
+// avoided: it selects the flash voltage at reset, so a data line held high by
+// the host would stop the ESP32 booting.
+#define PIN_D0 26
+#define PIN_D1 5
 #define PIN_D2 34
 #define PIN_D3 35
 #define PIN_D4 32
