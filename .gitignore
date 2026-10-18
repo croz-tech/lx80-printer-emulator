@@ -1,0 +1,5 @@
+.pio/
+.vscode/
+tools/host/lx80host
+tools/host/out/
+docs/

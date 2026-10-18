@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Copyright (c) 2026 Steve Crozier
+# 4 MB flash: 1.75 MB application, ~2.2 MB LittleFS for stored prints
+# (otadata at 0xE000 receives boot_app0.bin, which the uploader always writes)
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x5000
+otadata,  data, ota,     0xE000,   0x2000
+factory,  app,  factory, 0x10000,  0x1C0000
+spiffs,   data, spiffs,  0x1D0000, 0x230000

@@ -1,0 +1,299 @@
+# Epson LX-80 printer emulator for ESP32
+
+Firmware that turns an ESP32 DevKit into an Epson LX-80 9-pin dot-matrix printer on a
+legacy computer's Centronics parallel port. Everything the host prints is rendered as the
+LX-80 would print it and stored in the ESP32's flash, where you can view and download it
+from a web browser.
+
+## Features
+
+* **Full LX-80 command set** as documented in the [Epson LX-80 User's Manual](https://epson.com/Support/Printers/Impact-Printers/LX-Series/Epson-LX-80/s/SPT_C102#manuals) (appendix B):
+  pica / elite / condensed / condensed-elite, expanded (SO and ESC W), emphasized,
+  double-strike, italic, underline, super/subscript, NLQ with ESC a justification,
+  Master Select (ESC !), 11 international character sets (ESC R), the 32 special
+  graphics characters (ESC m 4), user-defined characters (ESC & / ESC % / ESC :),
+  line spacing (ESC 0/1/2/3/A/J), form length (ESC C), skip-over-perforation (ESC N/O),
+  margins (ESC l/Q), horizontal and vertical tabs including channels (ESC D/B/b//, ESC e, ESC f),
+  bit-image graphics in all seven densities (ESC K/L/Y/Z/\*), ESC ? re-mapping,
+  9-pin graphics (ESC ^), high-order control codes 128-159, italic characters 160-254,
+  DC1/DC3 select, CAN, DEL, BS, BEL, /INIT and /AUTO FEED lines.
+* **Output**: each page as a **PNG** (compressed, typically 10-100 KB) or **BMP** (uncompressed,
+  about 550 KB) image at 216 dpi, plus a UTF-8 **text** file of each job, and optionally the
+  **raw** printer data (.prn), which you can feed back in later.
+* **Web interface**: browse, preview, download and delete prints; storage free and used;
+  printer "DIP switch" settings; output format; sound; Wi-Fi setup; built-in self-test page;
+  upload a .prn file to print it.
+* **Wi-Fi**: an open access point `LX80-Printer` for setup (with a captive portal), then joins
+  your secured network. It is also reachable as `http://lx80.local`.
+* **Printer sound** on the DAC pin, synthesised from the head pin firing, the carriage stepper,
+  the paper feed and the beeper. Optional real-speed mode paces the host like a real LX-80 (about 100 cps).
+* **Status LED**: slow blink = access-point mode, fast blink = connecting, steady = connected,
+  flickers while print data arrives.
+* **Wi-Fi reset button**: hold for 3 s to forget the network and return to access-point mode
+  (the DevKit's BOOT button works too).
+* **Out of storage** is reported to the host as *paper out* (PE high, /ERROR low, BUSY high),
+  so the computer waits; printing resumes when you delete prints from the web page.
+
+## Pin assignment (ESP32 DevKit / WROOM-32)
+
+| Signal            | Direction    | ESP32 GPIO | DB-25 (PC) | Centronics-36 |
+|-------------------|--------------|-----------:|-----------:|--------------:|
+| /STROBE           | host → ESP32 | 13         | 1          | 1             |
+| D0 … D7           | host → ESP32 | 36, 39, 34, 35, 32, 33, 27, 14 | 2 … 9 | 2 … 9 |
+| /ACKNLG           | ESP32 → host | 17         | 10         | 10            |
+| BUSY              | ESP32 → host | 16         | 11         | 11            |
+| PE (paper end)    | ESP32 → host | 18         | 12         | 12            |
+| SLCT (online)     | ESP32 → host | 19         | 13         | 13            |
+| /AUTO FEED XT     | host → ESP32 | 22         | 14         | 14            |
+| /ERROR            | ESP32 → host | 21         | 15         | 32            |
+| /INIT             | host → ESP32 | 4          | 16         | 31            |
+| GND               | —            | GND        | 18 – 25    | 16, 19 – 30   |
+| Sound out (DAC1)  | output       | 25         |            |               |
+| Status LED        | output       | 2 (on-board LED) |      |               |
+| Wi-Fi reset button| input        | 23 to GND (and BOOT / GPIO0) | |          |
+
+The pins are defined in `src/config.h`. GPIO 16/17 are used, so the board must be a
+WROOM module without PSRAM (WROVER modules use those pins for PSRAM).
+
+## Level shifting (required)
+
+The parallel port is 5 V TTL and the ESP32 is **not** 5 V tolerant.
+
+```
+ Host (DB-25)                3.3 V                                ESP32
+ /STROBE, D0-D7,     ┌──────────────────┐
+ /INIT, /AUTOFEED ──►│ 74LVC245 (x2)     │──► GPIO 13, 36,39,34,35,32,33,27,14, 4, 22
+   (11 signals)      │ VCC = 3.3 V       │     (LVC inputs tolerate 5 V)
+                     │ DIR = high, /OE=GND│
+                     └──────────────────┘
+                                 5 V
+ BUSY, /ACK, PE,     ┌──────────────────┐
+ SLCT, /ERROR    ◄───│ 74HCT245 (x1)     │◄── GPIO 16, 17, 18, 19, 21
+   (5 signals)       │ VCC = 5 V         │     (HCT accepts 3.3 V as logic high)
+                     │ DIR = high, /OE=GND│
+                     └──────────────────┘
+```
+
+* Power the 74HCT245 from the DevKit's 5 V (VIN/USB) pin, not from the parallel port.
+* Connect host ground (DB-25 pins 18-25) to the ESP32 GND.
+* 74LVC244/74LVC125 and 74HCT244/74HCT125 work just as well; unused inputs must be tied to GND.
+
+**Sound**: GPIO25 → 1 µF capacitor → a small amplifier module (e.g. PAM8403 or LM386) → speaker.
+It is a line-level signal (0-3.3 V, centred at 1.65 V).
+**LED**: the DevKit's blue LED on GPIO2. For an external LED use GPIO2 → 330 Ω → LED → GND.
+**Button**: momentary push button between GPIO23 and GND (the internal pull-up is used).
+
+## First use
+
+1. Power up. The LED blinks slowly and an open Wi-Fi network **LX80-Printer** appears.
+2. Join it; the setup page opens automatically (otherwise browse to `http://192.168.4.1`).
+3. *Network* tab → *Scan for networks* → choose yours → password → *Connect*.
+   The page shows the new address. The access point turns off a minute after the connection
+   succeeds, once no device is connected to it.
+4. Open `http://lx80.local` (or the IP shown) from your normal network.
+5. *Prints* → *Print self-test page* checks everything without the legacy computer.
+
+If the saved network cannot be joined (wrong password, or away from home), the
+`LX80-Printer` access point comes back automatically after 20 s so you can reconfigure.
+
+## Settings
+
+| Setting | Meaning |
+|---|---|
+| Save pages as images / format | PNG (recommended) or BMP, one file per page `jobNNNNN-pNN.png` |
+| Save text | `jobNNNNN.txt`: printed characters with layout, form feeds become `\f` |
+| Save raw | `jobNNNNN.prn`: the exact bytes received |
+| Crop | end each page image ¼" below the last printed line instead of the full form length |
+| Job idle time | a job (one set of files) ends after this many seconds without data |
+| Sound / volume / real speed | printer noise on GPIO25; real speed throttles the host to LX-80 speed |
+| DIP switches | character set, 11"/12" forms, NLQ, condensed, auto LF, slashed zero, beeper, DC1/DC3 |
+| Host name / time zone | mDNS name and POSIX TZ string used for file times (clock comes from NTP) |
+
+## Flashing the prebuilt firmware
+
+Ready-to-flash binaries are in `firmware/` (checksums in `firmware/SHA256SUMS`):
+
+| File | Flash address | Contents |
+|---|---|---|
+| `lx80-emulator-full.bin` | `0x0` | **Everything in one image**: the easiest option |
+| `bootloader.bin` | `0x1000` | ESP32 second-stage bootloader |
+| `partitions.bin` | `0x8000` | partition table (from `partitions.csv`) |
+| `boot_app0.bin` | `0xE000` | boot-partition selector |
+| `firmware.bin` | `0x10000` | the emulator application |
+
+The image is for an ESP32 (not S2/S3/C3) with 4 MB flash, DIO mode, 40 MHz.
+
+### USB serial driver and permissions
+
+The DevKit's USB chip is usually a CH340 (sometimes a CP2102).
+
+* **Linux** has the drivers built in. The board appears as `/dev/ttyUSB0`. Your user must be in
+  the `dialout` group: `sudo usermod -aG dialout $USER`, then log out and back in.
+* **Windows / macOS**: install the CH340 driver from WCH (wch-ic.com) or the CP210x driver from
+  Silicon Labs if the board does not show up as a COM port or `/dev/cu.*` device.
+
+### Option A: esptool (any OS)
+
+Install esptool (Python 3.8 or newer is required):
+
+```
+python3 -m pip install --user esptool          # Windows: py -m pip install esptool
+```
+
+On Debian/Ubuntu, where the system Python blocks `pip install`, use a virtual environment:
+
+```
+sudo apt install python3-venv
+python3 -m venv ~/esptool-venv
+~/esptool-venv/bin/pip install esptool         # then run ~/esptool-venv/bin/esptool
+```
+
+Flash the single image (replace the port with `COM3`, `/dev/cu.usbserial-xxxx`, etc.):
+
+```
+esptool --chip esp32 --port /dev/ttyUSB0 --baud 921600 write-flash 0x0 firmware/lx80-emulator-full.bin
+```
+
+Older esptool versions (v4 and earlier) spell the command `esptool.py ... write_flash`.
+If the board was previously running other firmware, you can wipe old settings and data first with
+`esptool --port /dev/ttyUSB0 erase-flash`. The print store is formatted automatically on first boot.
+If the upload does not start, hold the board's **BOOT** button while it says "Connecting…".
+
+### Option B: in the browser
+
+In Chrome or Edge, open the Espressif web flasher <https://espressif.github.io/esptool-js/>,
+press *Connect*, choose the board's serial port, add `lx80-emulator-full.bin` at address `0x0`
+and press *Program*.
+
+## Building from source
+
+The firmware is built with [PlatformIO](https://platformio.org) using the Arduino framework.
+The exact versions are pinned in `platformio.ini`: platform `espressif32@7.1.3`, which brings the
+ESP32 Arduino core 2.0.17 (ESP-IDF 4.4) and the Xtensa GCC toolchain. PlatformIO downloads these
+itself the first time you build (about 1 GB, a few minutes).
+
+### 1. Install PlatformIO
+
+You need Python 3.8 or newer.
+
+**Linux (Debian/Ubuntu).** Use the official installer script, which creates its own Python
+environment in `~/.platformio/penv`:
+
+```
+sudo apt install python3 python3-venv curl
+curl -fsSL -o get-platformio.py https://raw.githubusercontent.com/platformio/platformio-core-installer/master/get-platformio.py
+python3 get-platformio.py
+echo 'export PATH="$PATH:$HOME/.platformio/penv/bin"' >> ~/.bashrc && source ~/.bashrc
+pio --version
+```
+
+Or install it into a virtual environment yourself:
+
+```
+python3 -m venv ~/.local/share/pio-venv
+~/.local/share/pio-venv/bin/pip install platformio
+~/.local/share/pio-venv/bin/pio --version     # optionally add that bin folder to PATH
+```
+
+**Windows / macOS.** Install Python 3 from python.org (on Windows tick *Add python.exe to PATH*),
+then run `python3 -m pip install platformio` (Windows: `py -m pip install platformio`).
+
+**Any OS, graphical.** Install [Visual Studio Code](https://code.visualstudio.com) and the
+*PlatformIO IDE* extension, then *File → Open Folder* on this project. The build, upload and
+monitor buttons are in the blue status bar.
+
+Also set up the USB serial driver and permissions described above.
+
+### 2. Build
+
+From the project folder (the one containing `platformio.ini`):
+
+```
+pio run
+```
+
+The output is in `.pio/build/esp32dev/`: `bootloader.bin`, `partitions.bin` and `firmware.bin`.
+
+### 3. Flash and watch the log
+
+```
+pio run -t upload                              # add --upload-port COM3 etc. if needed
+pio device monitor                             # serial log at 115200 baud, Ctrl+C to quit
+```
+
+`pio run -t upload` writes the bootloader, partition table, `boot_app0.bin` and the application.
+`partitions.csv` gives 1.75 MB to the firmware and about 2.2 MB to LittleFS for prints.
+Flashing a different partition table erases any stored prints.
+
+### 4. Refresh the prebuilt binaries (optional)
+
+After changing the source, regenerate the files in `firmware/`:
+
+```
+B=.pio/build/esp32dev
+cp $B/bootloader.bin $B/partitions.bin $B/firmware.bin firmware/
+cp ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin firmware/
+esptool --chip esp32 merge-bin -o firmware/lx80-emulator-full.bin \
+  --flash-mode dio --flash-freq 40m --flash-size 4MB \
+  0x1000 firmware/bootloader.bin 0x8000 firmware/partitions.bin \
+  0xe000 firmware/boot_app0.bin 0x10000 firmware/firmware.bin
+(cd firmware && sha256sum *.bin > SHA256SUMS)
+```
+
+### Testing on a PC
+
+`tools/host` builds the emulation core natively, without an ESP32. It needs a C++17 compiler and
+make (`sudo apt install build-essential` on Debian/Ubuntu). It renders a print file to PNG/BMP/TXT:
+
+```
+cd tools/host && make
+mkdir -p out
+./lx80host - out/selftest           # built-in self-test page
+./lx80host capture.prn out/job      # any captured printer data
+./lx80host -b -c capture.prn out/x  # BMP output, cropped pages
+```
+
+## Notes and limitations
+
+* The character shapes are a 5×7 dot-matrix design laid out on the LX-80's 9-pin, 12-position
+  cell (with descenders, half-dot spacing, italic slant and NLQ smoothing). They are not a copy
+  of Epson's ROM font. The 32 special graphics characters (box drawing, blocks, card suits,
+  arrows) are approximations, because the manual only shows them as pictures.
+* Dot positions, pitches, line spacing, graphics densities and page geometry follow the manual
+  exactly (216 dpi raster, 1/72" dots).
+* The ACK pulse is 6 µs (`ACK_PULSE_US`); the manual quotes about 12 µs. Increase it if an
+  old host misses acknowledgements.
+* Full justification (ESC a 3) applies to lines that wrap automatically; lines ended by CR
+  are left-aligned, as on the real printer.
+
+## License
+
+Copyright (c) 2026 Steve Crozier.
+
+This project is licensed under the **[PolyForm Noncommercial License 1.0.0](LICENSE.md)**:
+
+* You may use, copy, modify and share it, and publish your own forks, for any **non-commercial**
+  purpose: personal, hobby, research, education, or use by charities and public institutions.
+* Anyone who passes on the software or a work based on it must include the license terms (or
+  their URL) and the line `Required Notice: Copyright (c) 2026 Steve Crozier`.
+* **Commercial use is not permitted**, including selling the firmware or devices running it.
+  For a commercial licence, contact the copyright holder.
+
+Source files carry `SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0` headers.
+
+### Third-party components
+
+The compiled firmware in `firmware/` also contains third-party software under its own licenses,
+which this project's license does not change:
+
+* [Arduino core for the ESP32](https://github.com/espressif/arduino-esp32): LGPL 2.1
+* [ESP-IDF](https://github.com/espressif/esp-idf): Apache 2.0, including its bundled components
+
+The complete source for this project, which is needed to rebuild and relink the firmware, is provided in this repository.
+
+The Epson LX-80 User's Manual used as the reference for the emulation is Epson's copyrighted
+document and is not distributed with this project. You can download it from Epson's support site:
+<https://epson.com/Support/Printers/Impact-Printers/LX-Series/Epson-LX-80/s/SPT_C102#manuals>
+
+Epson and LX-80 are trademarks of Seiko Epson
+Corporation; this project is not affiliated with or endorsed by Epson.
