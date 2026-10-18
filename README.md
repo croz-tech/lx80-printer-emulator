@@ -105,16 +105,20 @@ printed labels rather than by position.
  pin 14 /AUTOFEED ────●──────┤ 4  A3            B2  17├──────────────────── D4
                       │      │ 5  A4            B3  16├──────────────────── D22
                  4.7 kΩ to   │ 6  A5            B4  15├── not connected
-                 3V3 on      │ 7  A6            B5  14├── not connected
-                 each line   │ 8  A7            B6  13├── not connected
+                 VIN (5 V)   │ 7  A6            B5  14├── not connected
+                 on each line│ 8  A7            B6  13├── not connected
                              │ 9  A8            B7  12├── not connected
                   GND ───────┤ 10 GND           B8  11├── not connected
                              └────────────────────────┘
                  A4-A8 (pins 5-9): tie to GND
 ```
 
-The pull-ups keep /STROBE and /INIT high when the computer is switched off or unplugged, so
-the emulator does not see phantom data or resets.
+The pull-ups go to 5 V (`VIN`), not 3V3, because these lines are on the computer side of
+the level shifter. They keep /STROBE, /INIT and /AUTOFEED high when the computer is switched off
+or unplugged, so the emulator does not see phantom data or resets. They also give a proper 5 V
+high to computers whose port outputs can only pull low. Pulling up to 3V3 instead would let the
+computer's 5 V high push current into the ESP32's 3.3 V supply. The 74LVC245 inputs are 5 V
+tolerant, so this is safe.
 
 ### Status outputs: U3, 74HCT245 (VCC = 5 V)
 
