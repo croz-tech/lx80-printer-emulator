@@ -34,7 +34,7 @@ from a web browser.
 * **Out of storage** is reported to the host as *paper out* (PE high, /ERROR low, BUSY high),
   so the computer waits; printing resumes when you delete prints from the web page.
 
-## Pin assignment (ESP32 DevKit / WROOM-32)
+## Pin assignment (ESP32 DevKit / WROOM-32, 30- or 38-pin)
 
 | Signal            | Direction    | ESP32 GPIO | DB-25 (PC) | Centronics-36 |
 |-------------------|--------------|-----------:|-----------:|--------------:|
@@ -61,33 +61,96 @@ held it high the ESP32 would fail to boot. GPIO5 and GPIO14 briefly output a sig
 ESP32 boots. Fit a 330 Ω-1 kΩ series resistor between the level shifter and each of these two
 pins so the two outputs can't fight during that moment.
 
-## Level shifting (required)
+## Wiring (30-pin ESP32 DevKit)
 
-The parallel port is 5 V TTL and the ESP32 is **not** 5 V tolerant.
+The parallel port is 5 V TTL and the ESP32 is **not** 5 V tolerant, so every signal goes
+through a level shifter: two **74LVC245** (5 V → 3.3 V, powered from 3.3 V) for the signals from
+the computer, and one **74HCT245** (3.3 V → 5 V, powered from 5 V) for the signals back to it.
+
+ESP32 connections below use the labels printed on 30-pin DevKit boards (`D26` = GPIO26,
+`3V3`, `VIN`, `GND`). The order of the header pins differs between board makers, so go by the
+printed labels rather than by position.
+
+### Data lines: U1, 74LVC245 (VCC = 3.3 V)
 
 ```
- Host (DB-25)                3.3 V                                ESP32
- /STROBE, D0-D7,     ┌──────────────────┐
- /INIT, /AUTOFEED ──►│ 74LVC245 (x2)     │──► GPIO 13, 26,5,34,35,32,33,27,14, 4, 22
-   (11 signals)      │ VCC = 3.3 V       │     (LVC inputs tolerate 5 V)
-                     │ DIR = high, /OE=GND│
-                     └──────────────────┘
-                                 5 V
- BUSY, /ACK, PE,     ┌──────────────────┐
- SLCT, /ERROR    ◄───│ 74HCT245 (x1)     │◄── GPIO 16, 17, 18, 19, 21
-   (5 signals)       │ VCC = 5 V         │     (HCT accepts 3.3 V as logic high)
-                     │ DIR = high, /OE=GND│
-                     └──────────────────┘
+ DB-25 (computer)              U1  74LVC245                       ESP32 DevKit
+                         ┌────────────────────────┐
+              3V3 ───────┤ 1  DIR          VCC 20 ├─────── 3V3   (+100 nF to GND)
+ pin 2  D0 ──────────────┤ 2  A1            /OE 19├─────── GND
+ pin 3  D1 ──────────────┤ 3  A2            B1  18├──────────────────────── D26
+ pin 4  D2 ──────────────┤ 4  A3            B2  17├──── 1 kΩ ────────────── D5
+ pin 5  D3 ──────────────┤ 5  A4            B3  16├──────────────────────── D34
+ pin 6  D4 ──────────────┤ 6  A5            B4  15├──────────────────────── D35
+ pin 7  D5 ──────────────┤ 7  A6            B5  14├──────────────────────── D32
+ pin 8  D6 ──────────────┤ 8  A7            B6  13├──────────────────────── D33
+ pin 9  D7 ──────────────┤ 9  A8            B7  12├──────────────────────── D27
+              GND ───────┤ 10 GND           B8  11├──── 1 kΩ ────────────── D14
+                         └────────────────────────┘
 ```
 
-* Power the 74HCT245 from the DevKit's 5 V (VIN/USB) pin, not from the parallel port.
-* Connect host ground (DB-25 pins 18-25) to the ESP32 GND.
-* 74LVC244/74LVC125 and 74HCT244/74HCT125 work just as well; unused inputs must be tied to GND.
+### Control inputs: U2, 74LVC245 (VCC = 3.3 V)
 
-**Sound**: GPIO25 → 1 µF capacitor → a small amplifier module (e.g. PAM8403 or LM386) → speaker.
-It is a line-level signal (0-3.3 V, centred at 1.65 V).
-**LED**: the DevKit's blue LED on GPIO2. For an external LED use GPIO2 → 330 Ω → LED → GND.
-**Button**: momentary push button between GPIO23 and GND (the internal pull-up is used).
+```
+ DB-25 (computer)                  U2  74LVC245                   ESP32 DevKit
+                             ┌────────────────────────┐
+                  3V3 ───────┤ 1  DIR          VCC 20 ├─── 3V3   (+100 nF to GND)
+ pin 1  /STROBE ──────●──────┤ 2  A1            /OE 19├─── GND
+ pin 16 /INIT ────────●──────┤ 3  A2            B1  18├──────────────────── D13
+ pin 14 /AUTOFEED ────●──────┤ 4  A3            B2  17├──────────────────── D4
+                      │      │ 5  A4            B3  16├──────────────────── D22
+                 4.7 kΩ to   │ 6  A5            B4  15├── not connected
+                 3V3 on      │ 7  A6            B5  14├── not connected
+                 each line   │ 8  A7            B6  13├── not connected
+                             │ 9  A8            B7  12├── not connected
+                  GND ───────┤ 10 GND           B8  11├── not connected
+                             └────────────────────────┘
+                 A4-A8 (pins 5-9): tie to GND
+```
+
+The pull-ups keep /STROBE and /INIT high when the computer is switched off or unplugged, so
+the emulator does not see phantom data or resets.
+
+### Status outputs: U3, 74HCT245 (VCC = 5 V)
+
+```
+ ESP32 DevKit                      U3  74HCT245                   DB-25 (computer)
+                             ┌────────────────────────┐
+            VIN (5 V) ───────┤ 1  DIR          VCC 20 ├─── VIN (5 V)  (+100 nF to GND)
+ D16  BUSY ──────────────────┤ 2  A1            /OE 19├─── GND
+ D17  /ACK ──────────────────┤ 3  A2            B1  18├──────────────────── pin 11 BUSY
+ D18  PE ────────────────────┤ 4  A3            B2  17├──────────────────── pin 10 /ACK
+ D19  SLCT ──────────────────┤ 5  A4            B3  16├──────────────────── pin 12 PE
+ D21  /ERROR ────────────────┤ 6  A5            B4  15├──────────────────── pin 13 SLCT
+                  GND ───────┤ 7  A6            B5  14├──────────────────── pin 15 /ERROR
+                  GND ───────┤ 8  A7            B6  13├── not connected
+                  GND ───────┤ 9  A8            B7  12├── not connected
+                  GND ───────┤ 10 GND           B8  11├── not connected
+                             └────────────────────────┘
+```
+
+### Ground, power and the rest
+
+```
+ DB-25 pins 18-25 (GND) ─────────────────────────── ESP32 GND  (and GND of U1, U2, U3)
+
+ D25 (sound) ──── 1 µF ────► amplifier input (PAM8403 / LM386 module) ──► speaker
+ GND ──────────────────────► amplifier ground
+
+ D23 ──── push button ──── GND        (Wi-Fi reset; internal pull-up, hold 3 s)
+ D2  ──── on-board blue LED           (external: D2 ── 330 Ω ── LED ── GND)
+```
+
+* Power the board from USB (or 5 V into `VIN`); `VIN` then carries 5 V for U3. Never power
+  anything from the parallel port.
+* The 1 kΩ resistors on `D5` and `D14` matter: those two pins briefly drive a signal while the
+  ESP32 boots, and the resistor stops them fighting the level shifter. Anything from 330 Ω to
+  1 kΩ will do.
+* Fit a 100 nF ceramic capacitor between VCC and GND right at each 74x245.
+* 74LVC244/74LVC125 and 74HCT244/74HCT125 can be used instead (different pinouts). Tie every
+  unused input to GND.
+* Keep the parallel cable short (under 2 m) and the ground connection solid. The emulator
+  latches data on the falling edge of /STROBE.
 
 ## First use
 
