@@ -113,6 +113,7 @@ dialog::backdrop{background:#0008}
 <div class="card"><fieldset><legend>Device</legend><div class="grid">
 <label class="field"><span>Host name (http://<i>name</i>.local, applies after restart)</span><input type="text" name="hostname" maxlength="32"></label>
 <label class="field"><span>Time zone (POSIX TZ)</span><input type="text" name="tz"></label>
+<label class="field"><span>Parallel port hardware (applies after restart)</span><select name="portLatch"><option value="0">Direct: 74LVC245 data buffer</option><option value="1">Latched: 74LVC573 data latch + 74HCT74 BUSY flip-flop</option></select></label>
 </div></fieldset></div>
 <div class="row"><button class="btn primary" type="submit">Save settings</button><button class="btn" type="button" id="btnReboot">Restart device</button></div>
 </form></section>

@@ -41,7 +41,7 @@ from a web browser.
 | /STROBE           | host → ESP32 | 13         | 1          | 1             |
 | D0 … D7           | host → ESP32 | 26, 5, 34, 35, 32, 33, 27, 14 | 2 … 9 | 2 … 9 |
 | /ACKNLG           | ESP32 → host | 17         | 10         | 10            |
-| BUSY              | ESP32 → host | 16         | 11         | 11            |
+| BUSY              | ESP32 → host | 16 (latched wiring: /CLR of U4) | 11 | 11  |
 | PE (paper end)    | ESP32 → host | 18         | 12         | 12            |
 | SLCT (online)     | ESP32 → host | 19         | 13         | 13            |
 | /AUTO FEED XT     | host → ESP32 | 22         | 14         | 14            |
@@ -61,11 +61,27 @@ held it high the ESP32 would fail to boot. GPIO5 and GPIO14 briefly output a sig
 ESP32 boots. Fit a 330 Ω-1 kΩ series resistor between the level shifter and each of these two
 pins so the two outputs can't fight during that moment.
 
+With the latched wiring (below), BUSY comes from a flip-flop set by /STROBE and GPIO16 clears
+it; the GPIO number stays the same.
+
 ## Wiring (30-pin ESP32 DevKit)
 
 The parallel port is 5 V TTL and the ESP32 is **not** 5 V tolerant, so every signal goes
-through a level shifter: two **74LVC245** (5 V → 3.3 V, powered from 3.3 V) for the signals from
-the computer, and one **74HCT245** (3.3 V → 5 V, powered from 5 V) for the signals back to it.
+through a level shifter. Four chips do the work:
+
+| Chip | Type | Supply | Job |
+|---|---|---|---|
+| U1 | 74LVC573 | 3.3 V | latches the data byte and shifts it down to 3.3 V |
+| U2 | 74LVC245 | 3.3 V | shifts /STROBE, /INIT and /AUTOFEED down to 3.3 V |
+| U3 | 74HCT245 | 5 V | shifts /ACK, PE, SLCT and /ERROR up to 5 V |
+| U4 | 74HCT74 | 5 V | the BUSY flip-flop |
+
+U1 and U4 do the time-critical part of the handshake in hardware, as a real printer does.
+When /STROBE goes low, U4 raises BUSY within nanoseconds and its /Q output closes the U1
+latch, so the byte is held until the ESP32 has read it and pulses U4's /CLR (GPIO16). Without
+them a fast computer can change the data or send the next strobe before the ESP32's interrupt
+has run, which loses or repeats characters (see [Simpler wiring](#simpler-wiring-without-the-latch)).
+After building this circuit, set *Settings → Parallel port hardware* to **Latched** and restart.
 
 The emulator takes the printer's place, so fit a **36-way Centronics female socket**
 (a "printer-side" panel or PCB socket) and plug in the computer's existing printer cable. The
@@ -76,23 +92,26 @@ ESP32 connections below use the labels printed on 30-pin DevKit boards (`D26` = 
 `3V3`, `VIN`, `GND`). The order of the header pins differs between board makers, so go by the
 printed labels rather than by position.
 
-### Data lines: U1, 74LVC245 (VCC = 3.3 V)
+### Data lines: U1, 74LVC573 (VCC = 3.3 V)
 
 ```
- Centronics-36 socket          U1  74LVC245                       ESP32 DevKit
+ Centronics-36 socket          U1  74LVC573                       ESP32 DevKit
                          ┌────────────────────────┐
-              3V3 ───────┤ 1  DIR          VCC 20 ├─────── 3V3   (+100 nF to GND)
- pin 2  D0 ──────────────┤ 2  A1            /OE 19├─────── GND
- pin 3  D1 ──────────────┤ 3  A2            B1  18├──────────────────────── D26
- pin 4  D2 ──────────────┤ 4  A3            B2  17├──── 1 kΩ ────────────── D5
- pin 5  D3 ──────────────┤ 5  A4            B3  16├──────────────────────── D34
- pin 6  D4 ──────────────┤ 6  A5            B4  15├──────────────────────── D35
- pin 7  D5 ──────────────┤ 7  A6            B5  14├──────────────────────── D32
- pin 8  D6 ──────────────┤ 8  A7            B6  13├──────────────────────── D33
- pin 9  D7 ──────────────┤ 9  A8            B7  12├──────────────────────── D27
-              GND ───────┤ 10 GND           B8  11├──── 1 kΩ ────────────── D14
+              GND ───────┤ 1  /OE          VCC 20 ├─────── 3V3   (+100 nF to GND)
+ pin 2  D0 ──────────────┤ 2  D0            Q0  19├──────────────────────── D26
+ pin 3  D1 ──────────────┤ 3  D1            Q1  18├──── 1 kΩ ────────────── D5
+ pin 4  D2 ──────────────┤ 4  D2            Q2  17├──────────────────────── D34
+ pin 5  D3 ──────────────┤ 5  D3            Q3  16├──────────────────────── D35
+ pin 6  D4 ──────────────┤ 6  D4            Q4  15├──────────────────────── D32
+ pin 7  D5 ──────────────┤ 7  D5            Q5  14├──────────────────────── D33
+ pin 8  D6 ──────────────┤ 8  D6            Q6  13├──────────────────────── D27
+ pin 9  D7 ──────────────┤ 9  D7            Q7  12├──── 1 kΩ ────────────── D14
+              GND ───────┤ 10 GND           LE  11├──── U4 pin 6 (/Q1)
                          └────────────────────────┘
 ```
+
+The 573 numbers its pins differently from the 245: D0 on pin 2 comes out as Q0 on **pin 19**.
+While LE is high (BUSY low) the latch is transparent; it holds the byte while LE is low.
 
 ### Control inputs: U2, 74LVC245 (VCC = 3.3 V)
 
@@ -126,8 +145,8 @@ tolerant, so this is safe.
  ESP32 DevKit                      U3  74HCT245                   Centronics-36 socket
                              ┌────────────────────────┐
             VIN (5 V) ───────┤ 1  DIR          VCC 20 ├─── VIN (5 V)  (+100 nF to GND)
- D16  BUSY ──────────────────┤ 2  A1            /OE 19├─── GND
- D17  /ACK ──────────────────┤ 3  A2            B1  18├──────────────────── pin 11 BUSY
+ GND (spare) ────────────────┤ 2  A1            /OE 19├─── GND
+ D17  /ACK ──────────────────┤ 3  A2            B1  18├── not connected
  D18  PE ────────────────────┤ 4  A3            B2  17├──────────────────── pin 10 /ACK
  D19  SLCT ──────────────────┤ 5  A4            B3  16├──────────────────── pin 12 PE
  D21  /ERROR ────────────────┤ 6  A5            B4  15├──────────────────── pin 13 SLCT
@@ -138,10 +157,34 @@ tolerant, so this is safe.
                              └────────────────────────┘
 ```
 
+### BUSY flip-flop: U4, 74HCT74 (VCC = 5 V)
+
+```
+                                   U4  74HCT74
+                             ┌────────────────────────┐
+ D16 ──────────●─────────────┤ 1  /CLR1        VCC 14 ├─── VIN (5 V)  (+100 nF to GND)
+               │      GND ───┤ 2  D1         /CLR2 13 ├─── VIN (5 V)
+      10 kΩ to 3V3    GND ───┤ 3  CLK1          D2 12 ├─── GND
+ pin 1  /STROBE ─────────────┤ 4  /PRE1       CLK2 11 ├─── GND
+ pin 11 BUSY ────────────────┤ 5  Q1         /PRE2 10 ├─── VIN (5 V)
+ U1 pin 11 (LE) ─────────────┤ 6  /Q1           Q2  9 ├── not connected
+                      GND ───┤ 7  GND          /Q2  8 ├── not connected
+                             └────────────────────────┘
+```
+
+* /STROBE goes to U4 pin 4 **and** to U2 pin 2 as before: the same node, with its 4.7 kΩ
+  pull-up to 5 V. U4 sets BUSY on it, and the ESP32 still gets an interrupt from it through U2.
+* U4 runs at 5 V, so Q1 drives the BUSY pin of the socket directly, and /Q1 (0-5 V) into the
+  5 V-tolerant LE input of U1 is fine. The 3.3 V output of GPIO16 is a valid high for an HCT
+  input, so D16 connects straight to /CLR1 without a level shifter.
+* The 10 kΩ pull-up keeps /CLR1 high while the ESP32 is starting up, when GPIO16 is not yet
+  driven.
+* The second flip-flop is unused: its /PRE2 and /CLR2 go to 5 V, D2 and CLK2 to GND.
+
 ### Ground, power and the rest
 
 ```
- Centronics pins 16, 19-30, 33 (GND) ────────────── ESP32 GND  (and GND of U1, U2, U3)
+ Centronics pins 16, 19-30, 33 (GND) ────────────── ESP32 GND  (and GND of U1-U4)
  Centronics pin 17 (chassis) ─────────────────────── cable shield / enclosure, if metal
  Centronics pins 18, 34, 35, 36 ─────────────────── not connected
 
@@ -152,16 +195,32 @@ tolerant, so this is safe.
  D2  ──── on-board blue LED           (external: D2 ── 330 Ω ── LED ── GND)
 ```
 
-* Power the board from USB (or 5 V into `VIN`); `VIN` then carries 5 V for U3. Never power
+* Power the board from USB (or 5 V into `VIN`); `VIN` then carries 5 V for U3 and U4. Never power
   anything from the parallel port, and leave Centronics pin 18 (+5 V on a real printer) unconnected.
 * The 1 kΩ resistors on `D5` and `D14` matter: those two pins briefly drive a signal while the
   ESP32 boots, and the resistor stops them fighting the level shifter. Anything from 330 Ω to
   1 kΩ will do.
-* Fit a 100 nF ceramic capacitor between VCC and GND right at each 74x245.
+* Fit a 100 nF ceramic capacitor between VCC and GND right at each chip.
 * 74LVC244/74LVC125 and 74HCT244/74HCT125 can be used instead (different pinouts). Tie every
   unused input to GND.
 * Keep the parallel cable short (under 2 m) and the ground connection solid. The emulator
   latches data on the falling edge of /STROBE.
+
+### Simpler wiring without the latch
+
+The first version of this design used a plain **74LVC245** for U1 and no U4, which still works
+with *Parallel port hardware* set to **Direct** (the default):
+
+* U1 is wired like U2: DIR (pin 1) to 3V3, /OE (pin 19) to GND, D0-D7 into A1-A8 (pins 2-9),
+  and B1-B8 (pins 18 down to 11) to D26, D5, D34, D35, D32, D33, D27, D14, with the same
+  1 kΩ resistors on D5 and D14.
+* BUSY is driven by the ESP32: D16 into U3 A1 (pin 2), U3 B1 (pin 18) to socket pin 11.
+
+The firmware then samples the data lines and raises BUSY from its /STROBE interrupt, a few
+microseconds after the edge. Many computers wait that long, but a fast one (a DOS PC printing
+through the BIOS, or Windows 95) can put the next byte on the lines or strobe again before the
+interrupt runs. Characters are then dropped or replaced by the following character, and
+graphics come out garbled. Use the latched circuit if you see this.
 
 ## First use
 
@@ -171,7 +230,9 @@ tolerant, so this is safe.
    The page shows the new address. The access point turns off a minute after the connection
    succeeds, once no device is connected to it.
 4. Open `http://lx80.local` (or the IP shown) from your normal network.
-5. *Prints* → *Print self-test page* checks everything without the legacy computer.
+5. *Settings* → *Parallel port hardware*: choose **Latched** if you built the circuit with the
+   74LVC573 and 74HCT74, save, and *Restart device*.
+6. *Prints* → *Print self-test page* checks everything without the legacy computer.
 
 If the saved network cannot be joined (wrong password, or away from home), the
 `LX80-Printer` access point comes back automatically after 20 s so you can reconfigure.
@@ -189,6 +250,7 @@ If the saved network cannot be joined (wrong password, or away from home), the
 | Sound / volume / real speed | printer noise on GPIO25; real speed throttles the host to LX-80 speed |
 | DIP switches | character set, 11"/12" forms, NLQ, condensed, auto LF, slashed zero, beeper, DC1/DC3 |
 | Host name / time zone | mDNS name and POSIX TZ string used for file times (clock comes from NTP) |
+| Parallel port hardware | **Direct** (74LVC245 data buffer, BUSY from GPIO16) or **Latched** (74LVC573 + 74HCT74, GPIO16 clears the BUSY flip-flop). It must match the wiring; it takes effect after a restart. |
 
 ## Flashing the prebuilt firmware
 

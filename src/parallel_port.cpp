@@ -21,6 +21,7 @@ static volatile DRAM_ATTR uint32_t head = 0;  // written by producers
 static volatile DRAM_ATTR uint32_t tail = 0;  // written by the consumer
 static volatile DRAM_ATTR bool holding = false;
 static volatile DRAM_ATTR bool paperIsOut = false;
+static DRAM_ATTR bool latched = false;  // BUSY flip-flop + data latch in hardware
 static volatile DRAM_ATTR uint32_t received = 0;
 static DRAM_ATTR portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 
@@ -32,18 +33,30 @@ static DRAM_ATTR const uint8_t dataPins[8] = {PIN_D0, PIN_D1, PIN_D2, PIN_D3,
 
 static inline uint32_t IRAM_ATTR freeSpace() { return RING - 1 - (head - tail); }
 
+static inline bool IRAM_ATTR strobeLow() { return !((GPIO.in >> PIN_STROBE) & 1); }
+
 static inline void IRAM_ATTR ackAndRelease() {
     OUT_LOW(PIN_ACK);
     ets_delay_us(ACK_PULSE_US);
     OUT_HIGH(PIN_ACK);
-    OUT_LOW(PIN_BUSY);
+    if (!latched) {
+        OUT_LOW(PIN_BUSY);
+        return;
+    }
+    // /STROBE low holds the flip-flop's /PRE, which would win over /CLR and
+    // leave BUSY set with no further edge to report it, so let it end first.
+    for (int i = 0; i < 100 && strobeLow(); i++) ets_delay_us(1);
+    OUT_LOW(PIN_BUSY);  // pulse /CLR: BUSY low, data latch transparent again
+    ets_delay_us(1);
+    OUT_HIGH(PIN_BUSY);
 }
 
 static void IRAM_ATTR strobeIsr(void*) {
-    // Sample the data lines first, before anything else can change.
+    // Sample the data lines first, before anything else can change. With the
+    // latched front end the hardware has already raised BUSY and held the data.
     uint32_t in0 = GPIO.in;
     uint32_t in1 = GPIO.in1.data;
-    OUT_HIGH(PIN_BUSY);
+    if (!latched) OUT_HIGH(PIN_BUSY);
 
     uint8_t b = 0;
     for (int i = 0; i < 8; i++) {
@@ -75,7 +88,8 @@ static void IRAM_ATTR initIsr(void*) {
     portEXIT_CRITICAL_ISR(&mux);
 }
 
-void begin() {
+void begin(bool latchedFrontEnd) {
+    latched = latchedFrontEnd;
     for (int i = 0; i < 8; i++) pinMode(dataPins[i], INPUT);
     pinMode(PIN_STROBE, INPUT_PULLUP);
     pinMode(PIN_INIT, INPUT_PULLUP);
@@ -90,7 +104,7 @@ void begin() {
     digitalWrite(PIN_PE, LOW);
     digitalWrite(PIN_SELECT, HIGH);
     digitalWrite(PIN_ERROR, HIGH);
-    digitalWrite(PIN_BUSY, LOW);
+    digitalWrite(PIN_BUSY, latched ? HIGH : LOW);  // latched: /CLR idles high
 
     // IRAM-safe handlers keep the handshake alive while flash is being written.
     gpio_install_isr_service(ESP_INTR_FLAG_IRAM | ESP_INTR_FLAG_LEVEL3);
@@ -100,6 +114,14 @@ void begin() {
     gpio_isr_handler_add((gpio_num_t)PIN_INIT, initIsr, nullptr);
     gpio_intr_enable((gpio_num_t)PIN_STROBE);
     gpio_intr_enable((gpio_num_t)PIN_INIT);
+
+    if (latched) {
+        // The flip-flop powers up in either state; start with BUSY low.
+        OUT_LOW(PIN_BUSY);
+        ets_delay_us(1);
+        OUT_HIGH(PIN_BUSY);
+    }
+    Serial.printf("Parallel port: %s front end\n", latched ? "latched" : "direct");
 }
 
 int read(uint16_t* out, int max) {
@@ -143,7 +165,7 @@ void setPaperOut(bool out) {
     if (out == paperIsOut) return;
     paperIsOut = out;
     if (out) {
-        OUT_HIGH(PIN_BUSY);
+        if (!latched) OUT_HIGH(PIN_BUSY);  // latched: BUSY stays set after the next byte
         OUT_HIGH(PIN_PE);
         OUT_LOW(PIN_ERROR);
         OUT_LOW(PIN_SELECT);
@@ -154,7 +176,7 @@ void setPaperOut(bool out) {
         // A byte that arrived while out of paper is acknowledged by service();
         // otherwise just drop BUSY.
         if (holding) service();
-        else OUT_LOW(PIN_BUSY);
+        else if (!latched) OUT_LOW(PIN_BUSY);
     }
 }
 

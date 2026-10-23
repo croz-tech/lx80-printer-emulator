@@ -25,6 +25,9 @@ struct Settings {
     uint8_t topOffset = 54;  // paper above top of form, 1/216 inch (54 = 0.25 inch)
     uint16_t jobTimeout = 10;  // seconds without data that end a print job
 
+    // hardware
+    bool portLatch = false;  // 74LVC573 + 74HCT74 front end (applies after restart)
+
     // sound
     bool sound = false;
     uint8_t volume = 60;   // 0..100

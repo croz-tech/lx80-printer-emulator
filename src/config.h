@@ -25,7 +25,7 @@
 #define PIN_AUTOFEED 22  // /AUTO FEED XT, active low
 
 // ---- Parallel port outputs (printer -> host) ------------------------------
-#define PIN_BUSY 16      // BUSY, active high
+#define PIN_BUSY 16      // BUSY, active high; with the latched port: /CLR of the BUSY flip-flop
 #define PIN_ACK 17       // /ACKNLG, active low pulse
 #define PIN_PE 18        // PE (paper end), active high
 #define PIN_SELECT 19    // SLCT, high = on line

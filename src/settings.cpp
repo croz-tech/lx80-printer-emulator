@@ -24,6 +24,7 @@ void settingsLoad() {
     s.crop = p.getBool("crop", false);
     s.topOffset = p.getUChar("tofs", 54);
     s.jobTimeout = p.getUShort("jobto", 10);
+    s.portLatch = p.getBool("latch", false);
 
     s.sound = p.getBool("snd", false);
     s.volume = p.getUChar("vol", 60);
@@ -57,6 +58,7 @@ void settingsSave() {
     p.putBool("crop", s.crop);
     p.putUChar("tofs", s.topOffset);
     p.putUShort("jobto", s.jobTimeout);
+    p.putBool("latch", s.portLatch);
     p.putBool("snd", s.sound);
     p.putUChar("vol", s.volume);
     p.putBool("rt", s.realtime);

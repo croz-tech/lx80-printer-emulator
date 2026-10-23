@@ -34,7 +34,7 @@ void setup() {
 
     audio::begin();
     audio::configure(g_settings.sound, g_settings.volume, g_settings.realtime);
-    parport::begin();
+    parport::begin(g_settings.portLatch);
     printer::begin();
     net::begin();
     web::begin();

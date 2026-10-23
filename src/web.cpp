@@ -7,6 +7,8 @@
 #include <WiFi.h>
 #include <time.h>
 
+#include <memory>
+#include <new>
 #include <vector>
 
 #include "audio.h"
@@ -173,6 +175,7 @@ static void handleGetSettings() {
     j += ",\"crop\":" + String(b(s.crop));
     j += ",\"topOffset\":" + String(s.topOffset);
     j += ",\"jobTimeout\":" + String(s.jobTimeout);
+    j += ",\"portLatch\":" + String(b(s.portLatch));
     j += ",\"sound\":" + String(b(s.sound));
     j += ",\"volume\":" + String(s.volume);
     j += ",\"realtime\":" + String(b(s.realtime));
@@ -205,6 +208,7 @@ static void handlePostSettings() {
     s.crop = argBool("crop", s.crop);
     s.topOffset = argInt("topOffset", s.topOffset, 0, 108);
     s.jobTimeout = argInt("jobTimeout", s.jobTimeout, 1, 3600);
+    s.portLatch = argBool("portLatch", s.portLatch);
     s.sound = argBool("sound", s.sound);
     s.volume = argInt("volume", s.volume, 0, 100);
     s.realtime = argBool("realtime", s.realtime);
@@ -298,6 +302,32 @@ static const char* contentType(const String& name) {
     return "application/octet-stream";
 }
 
+// WebServer::streamFile() drops the rest of a chunk when the socket only
+// accepts part of it, which truncates downloads; keep sending the remainder.
+static void sendBody(File& f) {
+    constexpr size_t CHUNK = 1460;
+    std::unique_ptr<uint8_t[]> mem(new (std::nothrow) uint8_t[CHUNK]);
+    uint8_t* buf = mem.get();
+    if (!buf) return;
+    WiFiClient client = server.client();
+    uint32_t lastProgress = millis();
+    for (;;) {
+        int n = f.read(buf, CHUNK);
+        if (n <= 0) return;
+        int off = 0;
+        while (off < n) {
+            if (!client.connected() || millis() - lastProgress > 10000) return;
+            size_t w = client.write(buf + off, n - off);
+            if (w > 0) {
+                off += w;
+                lastProgress = millis();
+            } else {
+                delay(5);
+            }
+        }
+    }
+}
+
 static bool serveFile(const String& uri) {
     String prefix = PRINTS_DIR "/";
     if (!uri.startsWith(prefix)) return false;
@@ -307,7 +337,9 @@ static bool serveFile(const String& uri) {
     if (!f || f.isDirectory()) return false;
     if (server.hasArg("dl")) server.sendHeader("Content-Disposition", "attachment; filename=\"" + name + "\"");
     server.sendHeader("Cache-Control", printer::fileInUse(name) ? "no-store" : "max-age=60");
-    server.streamFile(f, contentType(name));
+    server.setContentLength(f.size());
+    server.send(200, contentType(name), "");
+    sendBody(f);
     f.close();
     return true;
 }
