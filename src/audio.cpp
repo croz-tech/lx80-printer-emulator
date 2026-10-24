@@ -26,6 +26,13 @@ static constexpr float SLEW_UNITS = 3600.0f;
 static constexpr float FEED_ROWS = 360.0f;  // ~100 ms per 1/6 inch line (manual H-1)
 static constexpr int BEEP_SAMPLES = RATE / 8;
 
+// sinf() costs several hundred cycles, so the oscillators use 32-bit phase
+// accumulators into a 256-entry table instead.
+static constexpr int SINE_BITS = 8;
+static float* sineTable;
+static constexpr uint32_t phaseStep(float hz) { return (uint32_t)(hz / RATE * 4294967296.0); }
+static inline float sine(uint32_t phase) { return sineTable[phase >> (32 - SINE_BITS)]; }
+
 static QueueHandle_t queue;
 static volatile bool soundOn = false;
 static volatile bool realtimeOn = false;
@@ -95,20 +102,17 @@ public:
         if (active) advance();
 
         float noise = (float)(int32_t)(rng = rng * 1664525u + 1013904223u) / 2147483648.0f;
-        float s = clickEnv * (0.55f * noise + 0.6f * sinf(ph1)) + motorEnv * sinf(ph2) +
-                  paperEnv * (0.7f * sinf(ph3) + 0.3f * noise);
+        float s = clickEnv * (0.55f * noise + 0.6f * sine(ph1)) + motorEnv * sine(ph2) +
+                  paperEnv * (0.7f * sine(ph3) + 0.3f * noise);
         if (beepLeft > 0) {
             beepLeft--;
             s += 0.35f * (beepPh < 0.5f ? 1.0f : -1.0f);
             beepPh += 2200.0f / RATE;
             if (beepPh >= 1.0f) beepPh -= 1.0f;
         }
-        ph1 += TWO_PI_F * 3100.0f / RATE;
-        ph2 += TWO_PI_F * 1150.0f / RATE;
-        ph3 += TWO_PI_F * 420.0f / RATE;
-        if (ph1 > TWO_PI_F) ph1 -= TWO_PI_F;
-        if (ph2 > TWO_PI_F) ph2 -= TWO_PI_F;
-        if (ph3 > TWO_PI_F) ph3 -= TWO_PI_F;
+        ph1 += phaseStep(3100.0f);
+        ph2 += phaseStep(1150.0f);
+        ph3 += phaseStep(420.0f);
         clickEnv *= 0.88f;
         motorEnv *= 0.93f;
         paperEnv *= 0.97f;
@@ -150,7 +154,8 @@ private:
     float stepAcc = 0, rowAcc = 0, dotsPerCol = 0;
     int colsDone = 0;
     float clickEnv = 0, motorEnv = 0, paperEnv = 0;
-    float ph1 = 0, ph2 = 0, ph3 = 0, beepPh = 0;
+    uint32_t ph1 = 0, ph2 = 0, ph3 = 0;
+    float beepPh = 0;
     int beepLeft = 0;
     uint32_t rng = 12345;
 };
@@ -212,6 +217,10 @@ static void audioTask(void*) {
             }
             size_t written;
             i2s_write(I2S_NUM_0, frames, sizeof(frames), &written, portMAX_DELAY);
+            // i2s_write() returns at once while DMA buffers are free (e.g. after a
+            // flash write stalled this core), so yield a tick per 16 ms block to keep
+            // core 0's idle task, and with it the task watchdog, fed.
+            vTaskDelay(1);
         } else {
             stopI2s();
             vTaskDelay(pdMS_TO_TICKS(BLOCK * 1000 / RATE));  // keep real-time pacing
@@ -221,6 +230,8 @@ static void audioTask(void*) {
 
 void begin() {
     queue = xQueueCreate(QUEUE_LEN, sizeof(MechEvent));
+    sineTable = (float*)malloc(sizeof(float) << SINE_BITS);
+    for (int i = 0; i < (1 << SINE_BITS); i++) sineTable[i] = sinf(TWO_PI_F * i / (1 << SINE_BITS));
 
     i2s_config_t cfg = {};
     cfg.mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX | I2S_MODE_DAC_BUILT_IN);
@@ -231,7 +242,9 @@ void begin() {
     cfg.intr_alloc_flags = 0;
     cfg.dma_buf_count = 4;
     cfg.dma_buf_len = BLOCK;
-    cfg.use_apll = false;
+    // With the default PLL_D2 clock the divider cannot reach 16 kHz in DAC mode
+    // and the driver silently runs about 5.5x fast (measured); the APLL is exact.
+    cfg.use_apll = true;
     i2s_driver_install(I2S_NUM_0, &cfg, 0, nullptr);
     i2s_set_pin(I2S_NUM_0, nullptr);
 #if PIN_AUDIO == 25
