@@ -6,9 +6,12 @@
 
 Settings g_settings;
 
+// NVS namespace. Keys are limited to 15 characters, hence the short names.
 static const char* NS = "lx80";
 
 void settingsLoad() {
+    // Open read-only. Each get...() returns its second argument when the key
+    // does not exist yet (first start, or a setting added in a later version).
     Preferences p;
     p.begin(NS, true);
     Settings& s = g_settings;
@@ -24,7 +27,6 @@ void settingsLoad() {
     s.crop = p.getBool("crop", false);
     s.topOffset = p.getUChar("tofs", 54);
     s.jobTimeout = p.getUShort("jobto", 10);
-    s.portLatch = p.getBool("latch", false);
 
     s.sound = p.getBool("snd", false);
     s.volume = p.getUChar("vol", 60);
@@ -41,6 +43,7 @@ void settingsLoad() {
     d.slashedZero = p.getBool("zero", false);
     p.end();
 
+    // Repair values that would leave the device unreachable or misbehaving.
     if (s.hostname.isEmpty()) s.hostname = DEFAULT_HOSTNAME;
     if (s.jobTimeout < 1) s.jobTimeout = 1;
 }
@@ -58,7 +61,6 @@ void settingsSave() {
     p.putBool("crop", s.crop);
     p.putUChar("tofs", s.topOffset);
     p.putUShort("jobto", s.jobTimeout);
-    p.putBool("latch", s.portLatch);
     p.putBool("snd", s.sound);
     p.putUChar("vol", s.volume);
     p.putBool("rt", s.realtime);
@@ -82,6 +84,7 @@ void settingsSaveWifi() {
     p.end();
 }
 
+// The counter is stored under its own key so that it survives restarts.
 uint32_t settingsNextJobNumber() {
     Preferences p;
     p.begin(NS, false);

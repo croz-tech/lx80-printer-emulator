@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (c) 2026 Steve Crozier
+// Character shapes for the LX-80 emulation; see font.h.
+//
+// Characters are designed on a 5-column grid and placed on every other one
+// of the 12 positions of the cell (positions 1, 3, 5, 7, 9). Like the real
+// print head, a pin cannot fire at two neighbouring positions, so adjacent
+// columns are always a whole dot apart; the free positions in between are
+// used by NLQ, emphasized and double-width printing.
 #include "font.h"
 
 #include <string.h>
@@ -211,11 +218,14 @@ static uint8_t mapCountry(uint8_t code, uint8_t country) {
     return code;
 }
 
+// Spreads a 5-column design over the 12 cell positions (see the top of this file).
 static void place5(const uint16_t c5[5], uint16_t cols[CELL_POSITIONS]) {
     memset(cols, 0, sizeof(uint16_t) * CELL_POSITIONS);
     for (int k = 0; k < 5; k++) cols[1 + 2 * k] = c5[k];
 }
 
+// Looks the shape up in order: international character, slashed zero,
+// characters with descenders (9 rows), then the basic 7-row ASCII table.
 void romGlyph(uint8_t code, uint8_t country, bool slashedZero, uint16_t cols[CELL_POSITIONS]) {
     uint16_t c5[5] = {0, 0, 0, 0, 0};
     uint8_t m = mapCountry(code, country);

@@ -9,6 +9,8 @@ namespace {
 
 const char ESC = 27;
 
+// Builds the printer data with chainable helpers: t() adds text, esc() adds
+// an ESC command with optional parameter bytes, b() adds a raw byte.
 struct Doc {
     std::string s;
     Doc& t(const char* text) {

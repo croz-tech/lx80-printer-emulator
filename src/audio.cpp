@@ -1,5 +1,24 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (c) 2026 Steve Crozier
+// Printer sound.
+//
+// The emulator does not produce sound itself. Each time the real printer would
+// move, it reports a "mechanical event" (src/core/sinks.h): the carriage moving
+// without printing, the head printing a stretch of a line, a paper feed, or
+// the beeper. Those events are queued here and played back by a synthesiser
+// task on core 0, which works out sample by sample where the head is, when
+// the carriage stepper motor steps, when each column of pins fires and when
+// the paper-feed motor turns, and mixes the corresponding noises.
+//
+// The samples go to the ESP32's built-in 8-bit DAC on PIN_AUDIO through the
+// I2S peripheral, whose DMA plays them at exactly RATE samples per second
+// without CPU involvement.
+//
+// Real-speed printing: because playback runs at true LX-80 speed, the queue
+// empties no faster than a real printer would print. If the emulator is made
+// to wait when the queue is full, the wait passes back through the printer
+// task and the parallel-port buffer to the computer (BUSY), which is then
+// paced exactly like a real LX-80.
 #include "audio.h"
 
 #include <Arduino.h>
@@ -11,46 +30,60 @@
 
 namespace audio {
 
-static constexpr int RATE = 16000;
-static constexpr int BLOCK = 256;
-static constexpr int QUEUE_LEN = 512;
+static constexpr int RATE = 16000;     // samples per second
+static constexpr int BLOCK = 256;      // samples computed and sent per I2S write (16 ms)
+static constexpr int QUEUE_LEN = 512;  // mechanical events waiting to be played
 static constexpr float TWO_PI_F = 6.2831853f;
 
-// Head and paper speeds (1/240 inch or 1/216 inch per second).
+// How fast the head travels while printing, indexed by MechSpeed, in 1/240
+// inch per second (the emulator's horizontal unit).
 static constexpr float SPEED_UNITS[3] = {
-    2400.0f,  // draft: 10 in/s = 100 cps pica
-    1200.0f,  // half speed / emphasized
+    2400.0f,  // draft: 10 in/s = 100 characters per second at 10 cpi
+    1200.0f,  // half speed: emphasized, double-density graphics
     768.0f,   // NLQ pass
 };
-static constexpr float SLEW_UNITS = 3600.0f;
-static constexpr float FEED_ROWS = 360.0f;  // ~100 ms per 1/6 inch line (manual H-1)
-static constexpr int BEEP_SAMPLES = RATE / 8;
+static constexpr float SLEW_UNITS = 3600.0f;  // carriage moving without printing, 1/240 inch per second
+static constexpr float FEED_ROWS = 360.0f;    // paper feed, 1/216 inch per second (~100 ms per 1/6 inch line, manual H-1)
+static constexpr int BEEP_SAMPLES = RATE / 8; // beeper sounds for 1/8 s
 
-// sinf() costs several hundred cycles, so the oscillators use 32-bit phase
-// accumulators into a 256-entry table instead.
+// Sine oscillators. sinf() costs several hundred CPU cycles and three are
+// needed per sample, so instead each oscillator keeps a 32-bit phase that
+// wraps naturally once per cycle; its top SINE_BITS bits index a table of one
+// sine cycle. phaseStep() is how far the phase moves per sample for a given
+// frequency.
 static constexpr int SINE_BITS = 8;
 static float* sineTable;
 static constexpr uint32_t phaseStep(float hz) { return (uint32_t)(hz / RATE * 4294967296.0); }
 static inline float sine(uint32_t phase) { return sineTable[phase >> (32 - SINE_BITS)]; }
 
-static QueueHandle_t queue;
-static volatile bool soundOn = false;
-static volatile bool realtimeOn = false;
-static volatile float gain = 0.6f;
+static QueueHandle_t queue;              // MechEvents from the printer task to the synthesiser
+static volatile bool soundOn = false;    // set by configure()
+static volatile bool realtimeOn = false; // pace printing (only while sound is on)
+static volatile float gain = 0.6f;       // volume, 0..1
 
+// The emulator's MechSink. Runs in the printer task.
 class QueueSink : public MechSink {
 public:
     void push(const MechEvent& e) override {
-        if (!soundOn && !realtimeOn) return;
-        // Real-time mode blocks here, which back-pressures the parallel port.
+        if (!soundOn && !realtimeOn) return;  // nobody is listening
+        // In real-speed mode wait for room in the queue: this is where the
+        // printer task (and so the computer) is slowed to printing speed.
+        // Otherwise drop the event if the queue is full; the sound then skips
+        // ahead but printing is not delayed.
         xQueueSend(queue, &e, realtimeOn ? portMAX_DELAY : 0);
     }
 };
 static QueueSink queueSink;
 
+// The synthesiser. It plays one event at a time. Three decaying "envelopes"
+// give the three kinds of noise; each is kicked up to a level when its
+// mechanism acts and then dies away by a fixed factor every sample:
+//   clickEnv  a pin column firing: a sharp click of noise plus a 3.1 kHz ring
+//   motorEnv  a carriage stepper step: a short 1.15 kHz tone
+//   paperEnv  a paper-feed step: a low 420 Hz rumble with some noise
 class Synth {
 public:
-    bool active = false;
+    bool active = false;  // an event is being played
 
     void reset() {
         active = false;
@@ -58,33 +91,37 @@ public:
         beepLeft = 0;
     }
 
+    // True when nothing is playing and every sound has died away.
     bool quiet() const {
         return !active && clickEnv < 0.001f && motorEnv < 0.001f && paperEnv < 0.001f && beepLeft == 0;
     }
 
+    // Begins playing an event: works out how far the mechanism will travel
+    // (`length`) and how far it moves per sample (`step`).
     void start(const MechEvent& e) {
         ev = e;
         active = true;
         travelled = 0;
         colsDone = 0;
         switch (e.type) {
-            case MECH_MOVE:
+            case MECH_MOVE:  // carriage moves from where it is now to x1
                 length = fabsf((float)e.x1 - headX);
                 step = SLEW_UNITS / RATE;
                 target = e.x1;
                 break;
-            case MECH_FIRE:
+            case MECH_FIRE:  // head prints from x0 to x1
                 headX = e.x0;
                 length = fabsf((float)e.x1 - (float)e.x0);
                 step = SPEED_UNITS[e.speed < 3 ? e.speed : 0] / RATE;
                 target = e.x1;
+                // Average pins fired per column, for the loudness of the clicks.
                 dotsPerCol = e.ncols ? (float)e.dots / e.ncols : 0;
                 break;
-            case MECH_FEED:
+            case MECH_FEED:  // paper advances x1 rows
                 length = e.x1;
                 step = FEED_ROWS / RATE;
                 break;
-            case MECH_BEEP:
+            case MECH_BEEP:  // a fixed-length tone; no travel
                 beepLeft = BEEP_SAMPLES;
                 active = false;
                 break;
@@ -92,19 +129,22 @@ public:
                 active = false;
                 break;
         }
+        // Nothing to travel (e.g. a move to where the head already is).
         if (active && length <= 0) {
             if (ev.type != MECH_FEED) headX = target;
             active = false;
         }
     }
 
+    // Computes the next sample, in the range about -1..1.
     float sample() {
         if (active) advance();
 
+        // White noise from a linear congruential generator, scaled to -1..1.
         float noise = (float)(int32_t)(rng = rng * 1664525u + 1013904223u) / 2147483648.0f;
         float s = clickEnv * (0.55f * noise + 0.6f * sine(ph1)) + motorEnv * sine(ph2) +
                   paperEnv * (0.7f * sine(ph3) + 0.3f * noise);
-        if (beepLeft > 0) {
+        if (beepLeft > 0) {  // the beeper: a 2.2 kHz square wave
             beepLeft--;
             s += 0.35f * (beepPh < 0.5f ? 1.0f : -1.0f);
             beepPh += 2200.0f / RATE;
@@ -113,6 +153,8 @@ public:
         ph1 += phaseStep(3100.0f);
         ph2 += phaseStep(1150.0f);
         ph3 += phaseStep(420.0f);
+        // Decay: each falls to 1% of its level in about 2 ms (click), 4 ms
+        // (stepper) and 10 ms (paper feed).
         clickEnv *= 0.88f;
         motorEnv *= 0.93f;
         paperEnv *= 0.97f;
@@ -120,21 +162,28 @@ public:
     }
 
 private:
+    // Moves the current event on by one sample and triggers the sounds of
+    // whatever happened during it.
     void advance() {
         travelled += step;
         if (ev.type == MECH_FEED) {
+            // One rumble pulse per 1/216 inch of paper.
             rowAcc += step;
             while (rowAcc >= 1.0f) {
                 paperEnv = 0.4f;
                 rowAcc -= 1.0f;
             }
         } else {
-            // carriage stepper: one step per 1/120 inch
+            // The carriage stepper takes one step per 1/120 inch (2 units).
             stepAcc += step;
             while (stepAcc >= 2.0f) {
                 motorEnv = 0.22f;
                 stepAcc -= 2.0f;
             }
+            // While printing, the `ncols` columns are spread evenly over the
+            // travel. Each one clicks as the head passes the middle of it,
+            // louder the more pins fire (up to all of them, taken as 7 on
+            // average for solid text).
             if (ev.type == MECH_FIRE && ev.ncols) {
                 while (colsDone < ev.ncols && travelled >= (colsDone + 0.5f) * length / ev.ncols) {
                     float strength = dotsPerCol / 7.0f;
@@ -149,25 +198,34 @@ private:
         }
     }
 
-    MechEvent ev{};
-    float headX = 0, target = 0, length = 0, step = 0, travelled = 0;
+    MechEvent ev{};       // the event being played
+    float headX = 0;      // where the head is, 1/240 inch (needed to time MECH_MOVE)
+    float target = 0, length = 0, step = 0, travelled = 0;
     float stepAcc = 0, rowAcc = 0, dotsPerCol = 0;
     int colsDone = 0;
     float clickEnv = 0, motorEnv = 0, paperEnv = 0;
-    uint32_t ph1 = 0, ph2 = 0, ph3 = 0;
-    float beepPh = 0;
-    int beepLeft = 0;
-    uint32_t rng = 12345;
+    uint32_t ph1 = 0, ph2 = 0, ph3 = 0;  // oscillator phases, see sine()
+    float beepPh = 0;                    // beeper square-wave phase, 0..1
+    int beepLeft = 0;                    // beeper samples still to play
+    uint32_t rng = 12345;                // noise generator state
 };
 
 static Synth synth;
 static volatile bool synthBusy = false;
 
+// The synthesiser task, on core 0. Each pass computes BLOCK samples and hands
+// them to the I2S driver, which waits while its DMA buffers are full; that
+// wait is what keeps the task in step with the playback rate.
 static void audioTask(void*) {
+    // The DAC is fed 16-bit stereo frames, but only the top 8 bits of the
+    // channel for PIN_AUDIO are used. Both channels get the same value.
     static uint16_t frames[BLOCK * 2];
     bool i2sRunning = false;
     int idleBlocks = 0;
 
+    // Stops the I2S clock and DMA while there is nothing to play. Silence is
+    // written first so the DAC rests at mid-scale rather than on the last
+    // sample.
     auto stopI2s = [&]() {
         if (!i2sRunning) return;
         i2s_zero_dma_buffer(I2S_NUM_0);
@@ -176,7 +234,8 @@ static void audioTask(void*) {
     };
 
     for (;;) {
-        if (!soundOn && !realtimeOn) {
+        // Sound switched off: drop anything queued and idle.
+        if (!soundOn) {
             xQueueReset(queue);
             synth.reset();
             synthBusy = false;
@@ -184,6 +243,9 @@ static void audioTask(void*) {
             vTaskDelay(pdMS_TO_TICKS(50));
             continue;
         }
+
+        // Nothing playing: wait (up to 50 ms at a time) for an event. After
+        // about a second of silence the I2S output is stopped.
         if (synth.quiet() && uxQueueMessagesWaiting(queue) == 0) {
             synthBusy = false;
             MechEvent e;
@@ -195,8 +257,9 @@ static void audioTask(void*) {
         idleBlocks = 0;
         synthBusy = true;
 
+        // Compute one block, taking the next event from the queue whenever the
+        // previous one has finished.
         float g = gain;
-        bool out = soundOn;
         for (int i = 0; i < BLOCK; i++) {
             if (!synth.active) {
                 MechEvent e;
@@ -205,26 +268,24 @@ static void audioTask(void*) {
             float s = synth.sample() * g;
             if (s > 1.0f) s = 1.0f;
             if (s < -1.0f) s = -1.0f;
-            uint16_t v = out ? (uint16_t)((uint8_t)(128 + s * 127.0f)) << 8 : 0x8000;
+            // -1..1 to the DAC's 0..255, placed in the top byte of the frame.
+            uint16_t v = (uint16_t)((uint8_t)(128 + s * 127.0f)) << 8;
             frames[2 * i] = v;
             frames[2 * i + 1] = v;
         }
 
-        if (out) {
-            if (!i2sRunning) {
-                i2s_start(I2S_NUM_0);
-                i2sRunning = true;
-            }
-            size_t written;
-            i2s_write(I2S_NUM_0, frames, sizeof(frames), &written, portMAX_DELAY);
-            // i2s_write() returns at once while DMA buffers are free (e.g. after a
-            // flash write stalled this core), so yield a tick per 16 ms block to keep
-            // core 0's idle task, and with it the task watchdog, fed.
-            vTaskDelay(1);
-        } else {
-            stopI2s();
-            vTaskDelay(pdMS_TO_TICKS(BLOCK * 1000 / RATE));  // keep real-time pacing
+        if (!i2sRunning) {
+            i2s_start(I2S_NUM_0);
+            i2sRunning = true;
         }
+        size_t written;
+        i2s_write(I2S_NUM_0, frames, sizeof(frames), &written, portMAX_DELAY);
+        // i2s_write() returns at once while DMA buffers are free (for example
+        // after a flash write has stalled this core for a while), so this loop
+        // could otherwise run for a long time without sleeping. Yielding one
+        // tick per 16 ms block keeps core 0's idle task, and with it the task
+        // watchdog, fed.
+        vTaskDelay(1);
     }
 }
 
@@ -233,6 +294,8 @@ void begin() {
     sineTable = (float*)malloc(sizeof(float) << SINE_BITS);
     for (int i = 0; i < (1 << SINE_BITS); i++) sineTable[i] = sinf(TWO_PI_F * i / (1 << SINE_BITS));
 
+    // I2S0 in "built-in DAC" mode: instead of driving external pins, it feeds
+    // the ESP32's own DACs on GPIO25 (right channel) and GPIO26 (left).
     i2s_config_t cfg = {};
     cfg.mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX | I2S_MODE_DAC_BUILT_IN);
     cfg.sample_rate = RATE;
@@ -240,13 +303,16 @@ void begin() {
     cfg.channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT;
     cfg.communication_format = I2S_COMM_FORMAT_STAND_MSB;
     cfg.intr_alloc_flags = 0;
-    cfg.dma_buf_count = 4;
+    cfg.dma_buf_count = 4;     // 4 x 16 ms of buffered sound
     cfg.dma_buf_len = BLOCK;
-    // With the default PLL_D2 clock the divider cannot reach 16 kHz in DAC mode
-    // and the driver silently runs about 5.5x fast (measured); the APLL is exact.
+    // With the default PLL_D2 clock the divider cannot reach 16 kHz in DAC
+    // mode and the driver silently runs about 5.5x too fast (measured). The
+    // audio PLL (APLL) gives the exact rate.
     cfg.use_apll = true;
     i2s_driver_install(I2S_NUM_0, &cfg, 0, nullptr);
-    i2s_set_pin(I2S_NUM_0, nullptr);
+    i2s_set_pin(I2S_NUM_0, nullptr);  // nullptr = built-in DAC, no external pins
+    // Enable only the DAC on PIN_AUDIO; the other DAC pin stays free for
+    // other use (GPIO26 carries data bit D0).
 #if PIN_AUDIO == 25
     i2s_set_dac_mode(I2S_DAC_CHANNEL_RIGHT_EN);
 #elif PIN_AUDIO == 26
@@ -255,15 +321,16 @@ void begin() {
 #error "PIN_AUDIO must be a DAC pin (25 or 26)"
 #endif
     i2s_zero_dma_buffer(I2S_NUM_0);
-    i2s_stop(I2S_NUM_0);
+    i2s_stop(I2S_NUM_0);  // started when there is something to play
 
+    // Core 0, priority 2: below the Wi-Fi tasks, which must not be starved.
     xTaskCreatePinnedToCore(audioTask, "audio", 4096, nullptr, 2, nullptr, 0);
 }
 
 void configure(bool sound, uint8_t volume, bool realtime) {
     gain = (volume > 100 ? 100 : volume) / 100.0f;
     soundOn = sound;
-    realtimeOn = sound && realtime;
+    realtimeOn = sound && realtime;  // pacing needs the sound to be playing
 }
 
 MechSink* sink() { return &queueSink; }

@@ -31,8 +31,8 @@ from a web browser.
   flickers while print data arrives.
 * **Wi-Fi reset button**: hold for 3 s to forget the network and return to access-point mode
   (the DevKit's BOOT button works too).
-* **Out of storage** is reported to the host as *paper out* (PE high, /ERROR low, BUSY high),
-  so the computer waits; printing resumes when you delete prints from the web page.
+* **Out of storage** is reported to the host as *paper out* (PE high, /ERROR low, SLCT low,
+  and BUSY stays high after the next byte), so the computer waits; printing resumes when you delete prints from the web page.
 
 ## Pin assignment (ESP32 DevKit / WROOM-32, 30- or 38-pin)
 
@@ -41,7 +41,7 @@ from a web browser.
 | /STROBE           | host → ESP32 | 13         | 1          | 1             |
 | D0 … D7           | host → ESP32 | 26, 5, 34, 35, 32, 33, 27, 14 | 2 … 9 | 2 … 9 |
 | /ACKNLG           | ESP32 → host | 17         | 10         | 10            |
-| BUSY              | ESP32 → host | 16 (latched wiring: /CLR of U4) | 11 | 11  |
+| BUSY              | ESP32 → host | 16 (clears the BUSY flip-flop U4) | 11 | 11 |
 | PE (paper end)    | ESP32 → host | 18         | 12         | 12            |
 | SLCT (online)     | ESP32 → host | 19         | 13         | 13            |
 | /AUTO FEED XT     | host → ESP32 | 22         | 14         | 14            |
@@ -61,8 +61,8 @@ held it high the ESP32 would fail to boot. GPIO5 and GPIO14 briefly output a sig
 ESP32 boots. Fit a 330 Ω-1 kΩ series resistor between the level shifter and each of these two
 pins so the two outputs can't fight during that moment.
 
-With the latched wiring (below), BUSY comes from a flip-flop set by /STROBE and GPIO16 clears
-it; the GPIO number stays the same.
+BUSY is not driven by a GPIO directly: it comes from a flip-flop (U4) that /STROBE sets in
+hardware, and GPIO16 clears it (see below).
 
 ## Wiring (30-pin ESP32 DevKit)
 
@@ -76,12 +76,30 @@ through a level shifter. Four chips do the work:
 | U3 | 74HCT245 | 5 V | shifts /ACK, PE, SLCT and /ERROR up to 5 V |
 | U4 | 74HCT74 | 5 V | the BUSY flip-flop |
 
-U1 and U4 do the time-critical part of the handshake in hardware, as a real printer does.
-When /STROBE goes low, U4 raises BUSY within nanoseconds and its /Q output closes the U1
-latch, so the byte is held until the ESP32 has read it and pulses U4's /CLR (GPIO16). Without
-them a fast computer can change the data or send the next strobe before the ESP32's interrupt
-has run, which loses or repeats characters (see [Simpler wiring](#simpler-wiring-without-the-latch)).
-After building this circuit, set *Settings → Parallel port hardware* to **Latched** and restart.
+### How the handshake works
+
+To send a byte, the computer waits for BUSY to be low, puts the byte on D0-D7 and pulses
+/STROBE low for about a microsecond. A fast computer (a DOS PC printing through the BIOS, or
+Windows 95) then checks BUSY and changes the data lines within a few microseconds. That is
+quicker than an ESP32 interrupt can be relied on to respond, so U1 and U4 do the
+time-critical part in hardware, as a real printer does:
+
+1. /STROBE going low sets the U4 flip-flop at once, so BUSY goes high within nanoseconds and
+   the computer waits.
+2. U4's /Q output drives U1's latch enable, so the same moment freezes the byte in U1.
+3. The ESP32's /STROBE interrupt reads the frozen byte at leisure, stores it, pulses /ACK
+   and then pulses U4's /CLR (GPIO16): BUSY goes low and U1 is ready for the next byte.
+4. If the ESP32's buffer is full, it simply waits before step 3, and the computer waits
+   with it.
+
+If /STROBE is still low when the ESP32 is ready (a computer interrupted mid-strobe can hold it
+low for a long time), the firmware waits for it to go high before clearing U4: while /STROBE is
+low it holds U4's preset input, which overrides the clear. `src/parallel_port.h` describes
+the firmware side in more detail.
+
+U4 must be a **74HCT74**, not a 74HC74. GPIO16 drives its /CLR input directly with 3.3 V,
+which an HCT part reads as high (anything over 2.0 V) but an HC part at 5 V does not (it needs
+3.5 V).
 
 The emulator takes the printer's place, so fit a **36-way Centronics female socket**
 (a "printer-side" panel or PCB socket) and plug in the computer's existing printer cable. The
@@ -201,26 +219,10 @@ tolerant, so this is safe.
   ESP32 boots, and the resistor stops them fighting the level shifter. Anything from 330 Ω to
   1 kΩ will do.
 * Fit a 100 nF ceramic capacitor between VCC and GND right at each chip.
-* 74LVC244/74LVC125 and 74HCT244/74HCT125 can be used instead (different pinouts). Tie every
-  unused input to GND.
-* Keep the parallel cable short (under 2 m) and the ground connection solid. The emulator
-  latches data on the falling edge of /STROBE.
-
-### Simpler wiring without the latch
-
-The first version of this design used a plain **74LVC245** for U1 and no U4, which still works
-with *Parallel port hardware* set to **Direct** (the default):
-
-* U1 is wired like U2: DIR (pin 1) to 3V3, /OE (pin 19) to GND, D0-D7 into A1-A8 (pins 2-9),
-  and B1-B8 (pins 18 down to 11) to D26, D5, D34, D35, D32, D33, D27, D14, with the same
-  1 kΩ resistors on D5 and D14.
-* BUSY is driven by the ESP32: D16 into U3 A1 (pin 2), U3 B1 (pin 18) to socket pin 11.
-
-The firmware then samples the data lines and raises BUSY from its /STROBE interrupt, a few
-microseconds after the edge. Many computers wait that long, but a fast one (a DOS PC printing
-through the BIOS, or Windows 95) can put the next byte on the lines or strobe again before the
-interrupt runs. Characters are then dropped or replaced by the following character, and
-graphics come out garbled. Use the latched circuit if you see this.
+* For U2 and U3, a 74LVC244/74LVC125 and a 74HCT244/74HCT125 can be used instead (different
+  pinouts). U1 must be a 74LVC573 and U4 a 74HCT74. Tie every unused input to GND.
+* Keep the parallel cable short (under 2 m) and the ground connection solid. The data is
+  latched by U1 on the falling edge of /STROBE.
 
 ## First use
 
@@ -230,9 +232,7 @@ graphics come out garbled. Use the latched circuit if you see this.
    The page shows the new address. The access point turns off a minute after the connection
    succeeds, once no device is connected to it.
 4. Open `http://lx80.local` (or the IP shown) from your normal network.
-5. *Settings* → *Parallel port hardware*: choose **Latched** if you built the circuit with the
-   74LVC573 and 74HCT74, save, and *Restart device*.
-6. *Prints* → *Print self-test page* checks everything without the legacy computer.
+5. *Prints* → *Print self-test page* checks everything without the legacy computer.
 
 If the saved network cannot be joined (wrong password, or away from home), the
 `LX80-Printer` access point comes back automatically after 20 s so you can reconfigure.
@@ -250,7 +250,6 @@ If the saved network cannot be joined (wrong password, or away from home), the
 | Sound / volume / real speed | printer noise on GPIO25; real speed throttles the host to LX-80 speed |
 | DIP switches | character set, 11"/12" forms, NLQ, condensed, auto LF, slashed zero, beeper, DC1/DC3 |
 | Host name / time zone | mDNS name and POSIX TZ string used for file times (clock comes from NTP) |
-| Parallel port hardware | **Direct** (74LVC245 data buffer, BUSY from GPIO16) or **Latched** (74LVC573 + 74HCT74, GPIO16 clears the BUSY flip-flop). It must match the wiring; it takes effect after a restart. |
 
 ## Flashing the prebuilt firmware
 
@@ -408,6 +407,15 @@ mkdir -p out
   old host misses acknowledgements.
 * Full justification (ESC a 3) applies to lines that wrap automatically; lines ended by CR
   are left-aligned, as on the real printer.
+* **Diagnosing communication problems.** The serial console (USB, 115200 baud) logs every job
+  and ends it with a summary of the handshake: how often and for how long BUSY was held
+  because the buffer was full, the longest pause between bytes from the computer, and the
+  number of "long strobes" (strobes still low when BUSY was due to be released; these are
+  handled, but show the computer was interrupted mid-strobe). The same figures are in
+  `/api/status` under `port`.
+* A light grey dot pattern behind pictures printed from Windows is the printer driver's
+  halftoning of a background that is not pure white; it is in the data Windows sends. Set
+  *Dithering* to *None* in the printer's *Graphics* properties, or use a pure white background.
 
 ## License
 

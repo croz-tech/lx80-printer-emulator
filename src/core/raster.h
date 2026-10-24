@@ -15,12 +15,18 @@
 
 class Raster {
 public:
-    static constexpr int DPI = 216;            // 1/216 inch = finest LX-80 paper step
-    static constexpr int PAPER_WIDTH_PX = 1836;  // 8.5 inch
-    static constexpr int LEFT_OFFSET_PX = 54;    // column 0 at 0.25 inch
+    // Resolution of the page image, in pixels per inch, both ways. 1/216 inch
+    // is the finest paper step of the LX-80 (ESC J / ESC 3), so vertical
+    // positions map exactly. Horizontally the printer works in 1/240 inch; the
+    // 216 dpi grid is close enough that dots land within half a pixel.
+    static constexpr int DPI = 216;
+    static constexpr int PAPER_WIDTH_PX = 1836;  // 8.5 inch paper
+    static constexpr int LEFT_OFFSET_PX = 54;    // print column 0 is 0.25 inch from the left edge
     static constexpr int MAX_TOP_OFFSET = DPI / 2;  // 0.5 inch
-    static constexpr int BAND_ROWS = MAX_TOP_OFFSET + 52;  // offset + print head + margin
-    static constexpr int ROW_BYTES = (PAPER_WIDTH_PX + 7) / 8;
+    // Band height: the largest top offset, plus the print head's 9 pins at
+    // 1/72 inch (24 rows), plus margin for super/subscript and graphics.
+    static constexpr int BAND_ROWS = MAX_TOP_OFFSET + 52;
+    static constexpr int ROW_BYTES = (PAPER_WIDTH_PX + 7) / 8;  // 1 bit per pixel
 
     Raster();
 
@@ -59,8 +65,8 @@ private:
     bool crop_ = false;
     int topOffset_ = DPI / 4;
 
-    uint8_t band_[BAND_ROWS][ROW_BYTES];
-    bool dirty_[BAND_ROWS];
+    uint8_t band_[BAND_ROWS][ROW_BYTES];  // the ring of row buffers (about 37 KB)
+    bool dirty_[BAND_ROWS];               // the slot has at least one dot
     int head_ = 0;      // ring index of row `base_`
     int base_ = 0;      // page row held in ring slot `head_`
 

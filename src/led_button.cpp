@@ -8,12 +8,15 @@
 
 namespace led {
 
-static volatile Mode mode = LED_OFF;
-static volatile uint32_t lastActivity = 0;
-static bool pulseOn = false;
+// The LED pattern is worked out afresh on every update() from the current
+// mode and the clock, so it needs no timers of its own.
+static volatile Mode mode = LED_OFF;          // set by the network code
+static volatile uint32_t lastActivity = 0;    // millis() of the last print data
+static bool pulseOn = false;                  // an activity flicker is in progress
 static uint32_t pulseStart = 0;
-static int lastLevel = -1;
+static int lastLevel = -1;                    // last level written, to skip redundant writes
 
+// Switches the LED on or off, allowing for LEDs wired either way round.
 static void write(bool on) {
     int level = (on == (bool)LED_ACTIVE_HIGH) ? HIGH : LOW;
     if (level != lastLevel) {
@@ -34,9 +37,10 @@ void activity() { lastActivity = millis(); }
 void update() {
     uint32_t now = millis();
     bool on;
+    // Base pattern from the network state.
     switch (mode) {
-        case LED_AP: on = (now / 500) % 2; break;
-        case LED_CONNECTING: on = (now / 100) % 2; break;
+        case LED_AP: on = (now / 500) % 2; break;  // 1 Hz blink
+        case LED_CONNECTING: on = (now / 100) % 2; break;  // 5 Hz blink
         case LED_CONNECTED: on = true; break;
         default: on = false; break;
     }
@@ -58,9 +62,9 @@ void update() {
 
 namespace button {
 
-static void (*callback)() = nullptr;
-static uint32_t pressedSince = 0;
-static bool fired = false;
+static void (*callback)() = nullptr;  // what a long press does
+static uint32_t pressedSince = 0;     // millis() when the press began; 0 = not pressed
+static bool fired = false;            // callback already run for this press
 
 void begin(void (*onLongPress)()) {
     callback = onLongPress;
@@ -68,6 +72,9 @@ void begin(void (*onLongPress)()) {
     pinMode(PIN_BOOT_BUTTON, INPUT_PULLUP);
 }
 
+// Polled from loop(). Both buttons pull their pin to GND when pressed. The
+// callback runs once when a press has lasted BUTTON_HOLD_MS, not on release,
+// so the user sees the LED change while still holding the button.
 void update() {
     bool pressed = digitalRead(PIN_BUTTON) == LOW || digitalRead(PIN_BOOT_BUTTON) == LOW;
     uint32_t now = millis();
@@ -76,7 +83,7 @@ void update() {
         fired = false;
         return;
     }
-    if (pressedSince == 0) pressedSince = now ? now : 1;
+    if (pressedSince == 0) pressedSince = now ? now : 1;  // never store 0, which means "not pressed"
     if (!fired && now - pressedSince >= BUTTON_HOLD_MS) {
         fired = true;
         if (callback) callback();

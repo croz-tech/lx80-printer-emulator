@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (c) 2026 Steve Crozier
+// Epson LX-80 command interpreter; see escp_printer.h for an overview.
+// Section and page references are to the LX-80 User's Manual (1984).
 #include "escp_printer.h"
 
 #include <math.h>
@@ -19,6 +21,8 @@ constexpr float MAX_RIGHT = 8.0f * 240.0f;     // 8 inch print line
 constexpr float CONDENSED_PITCH = 240.0f / 17.16f;
 constexpr int GRAPHICS_CHUNK = 24;             // columns per mechanical event
 
+// Bit-image densities (ESC * m, and what ESC K/L/Y/Z map to): the distance
+// between columns in 1/240 inch.
 float densityStep(int mode) {
     switch (mode) {
         case 0: return 4.0f;              // 60 dpi
@@ -52,6 +56,10 @@ bool isHighControl(uint8_t c) {
 
 EscpPrinter::EscpPrinter(Raster& raster) : raster_(raster) { powerOn(); }
 
+// ---------------------------------------------------------------------------
+// Reset and job boundaries
+
+// Everything back to the power-on state; the paper position becomes top of form.
 void EscpPrinter::powerOn() {
     memset(ram_, 0, sizeof(ram_));
     state_ = S_NORMAL;
@@ -73,6 +81,8 @@ void EscpPrinter::initSignal() {
     resetModes();
 }
 
+// Print modes and formats back to their defaults (ESC @, /INIT, power-on).
+// The DIP switches decide some of them.
 void EscpPrinter::resetModes() {
     elite_ = false;
     cond_ = dip_.condensed;
@@ -87,11 +97,12 @@ void EscpPrinter::resetModes() {
     graphMap_[2] = 2;
     graphMap_[3] = 3;
 
-    lineSpacing_ = 36;
+    lineSpacing_ = 36;  // 1/6 inch
     pageLen_ = (dip_.formLength12 ? 12 : 11) * ROWS_PER_INCH;
     skipPerf_ = 0;
     leftMargin_ = 0;
     rightMargin_ = MAX_RIGHT;
+    // Default tab stops every 8 pica characters.
     nTabs_ = 0;
     for (int i = 0; i < 32; i++) {
         float t = (i + 1) * 8 * 24.0f;
@@ -103,6 +114,8 @@ void EscpPrinter::resetModes() {
     hpos_ = leftMargin_;
 }
 
+// The computer has stopped sending. Print what is left, finish the page and
+// park the head, so that the next job starts on a fresh page.
 void EscpPrinter::endJob() {
     flushLine();
     if (state_ == S_GRAPHICS) flushGraphicsChunk(true);
@@ -119,6 +132,8 @@ void EscpPrinter::endJob() {
 // ---------------------------------------------------------------------------
 // Byte dispatch
 
+// Every byte from the computer comes through here and is handed on according
+// to the parser state.
 void EscpPrinter::feed(uint8_t b) {
     switch (state_) {
         case S_NORMAL: normal(b); break;
@@ -136,8 +151,15 @@ void EscpPrinter::feed(uint8_t b) {
     }
 }
 
+// A byte outside any command: a character or a control code.
+//   0-31     control codes
+//   32-126   characters
+//   127      DEL: removes the last character of the line
+//   128-159  the special graphics characters if selected (ESC m 4),
+//            otherwise the same control codes as 0-31
+//   160-254  italic versions of 32-126
 void EscpPrinter::normal(uint8_t b) {
-    if (deselected_) {
+    if (deselected_) {  // after DC3 only DC1 is listened to
         if (b == DC1) deselected_ = false;
         return;
     }
@@ -158,18 +180,19 @@ void EscpPrinter::normal(uint8_t b) {
     }
 }
 
+// Control codes (manual, appendix B).
 void EscpPrinter::control(uint8_t c) {
     switch (c) {
         case BEL:
             if (dip_.beeper) mech(MECH_BEEP, 0, 0, 0, 0, 0);
             break;
-        case BS: {
+        case BS: {  // back one character, to print over it
             flushLine();
             hpos_ -= cellWidth(currentFlags());
             if (hpos_ < leftMargin_) hpos_ = leftMargin_;
             break;
         }
-        case HT: {
+        case HT: {  // to the next tab stop, if there is one before the right margin
             flushLine();
             for (int i = 0; i < nTabs_; i++) {
                 float t = leftMargin_ + tabs_[i];
@@ -192,25 +215,25 @@ void EscpPrinter::control(uint8_t c) {
             flushLine();
             formFeed();
             break;
-        case CR:
+        case CR:  // back to the left margin; a line feed too if switched on or asked for by /AUTO FEED XT
             flushLine();
             carriageReturn();
             if (dip_.autoLineFeed || autoFeedPin_) lineFeed();
             break;
-        case SO: expSO_ = true; break;
-        case SI:
+        case SO: expSO_ = true; break;  // expanded for the rest of the line
+        case SI:                         // condensed on
             flushLine();
             cond_ = true;
             break;
-        case DC2: cond_ = false; break;
-        case DC4: expSO_ = false; break;
-        case DC3:
+        case DC2: cond_ = false; break;   // condensed off
+        case DC4: expSO_ = false; break;  // one-line expanded off
+        case DC3:                         // deselect: ignore data until DC1
             if (dip_.softwareSelect) {
                 flushLine();
                 deselected_ = true;
             }
             break;
-        case CAN:
+        case CAN:  // discard the line so far
             if (lineN_ > 0) hpos_ = line_[0].x;
             lineN_ = 0;
             break;
@@ -219,6 +242,7 @@ void EscpPrinter::control(uint8_t c) {
     }
 }
 
+// The command `cmd` takes `n` parameter bytes; collect them, then execArgs().
 void EscpPrinter::needArgs(uint8_t cmd, int n) {
     cmd_ = cmd;
     need_ = n;
@@ -226,6 +250,8 @@ void EscpPrinter::needArgs(uint8_t cmd, int n) {
     state_ = S_ARGS;
 }
 
+// The byte after ESC. Commands without parameters are carried out here;
+// the others start collecting their parameters.
 void EscpPrinter::escape(uint8_t c) {
     switch (c) {
         case SO: expSO_ = true; break;
@@ -233,14 +259,14 @@ void EscpPrinter::escape(uint8_t c) {
             flushLine();
             cond_ = true;
             break;
-        case '0': lineSpacing_ = 27; break;
-        case '1': lineSpacing_ = 21; break;
-        case '2': lineSpacing_ = 36; break;
+        case '0': lineSpacing_ = 27; break;  // 1/8 inch
+        case '1': lineSpacing_ = 21; break;  // 7/72 inch
+        case '2': lineSpacing_ = 36; break;  // 1/6 inch
         case '4': italic_ = true; break;
         case '5': italic_ = false; break;
         case '8': case '9': break;  // paper-out sensor: always "paper present"
-        case '<': unidirOnce_ = true; break;
-        case '@':
+        case '<': unidirOnce_ = true; break;  // print the next line left to right
+        case '@':                              // initialise the printer
             lineN_ = 0;
             resetModes();
             setTopOfForm();
@@ -251,9 +277,10 @@ void EscpPrinter::escape(uint8_t c) {
         case 'H': ds_ = false; break;
         case 'M': elite_ = true; break;
         case 'P': elite_ = false; break;
-        case 'O': skipPerf_ = 0; break;
-        case 'T': script_ = 0; break;
+        case 'O': skipPerf_ = 0; break;  // skip-over-perforation off
+        case 'T': script_ = 0; break;    // super/subscript off
 
+        // Commands followed by 1, 2 or 3 parameter bytes.
         case '!': case '-': case '/': case '3': case 'A': case 'J': case 'N': case 'Q':
         case 'R': case 'S': case 'U': case 'W': case 'a': case 'b': case 'l': case 'm':
         case 's': case 'x': case 'C': case EM:
@@ -265,14 +292,15 @@ void EscpPrinter::escape(uint8_t c) {
         case '&': case '*': case ':': case '^':
             needArgs(c, 3);
             break;
-        case 'B':
+        // Lists of tab stops ending in NUL.
+        case 'B':  // vertical tabs (channel 0)
             tabCmd_ = 'B';
             tabChannel_ = 0;
             tabCount_ = 0;
             tabLast_ = 0;
             state_ = S_TABS;
             break;
-        case 'D':
+        case 'D':  // horizontal tabs
             tabCmd_ = 'D';
             tabCount_ = 0;
             tabLast_ = 0;
@@ -282,10 +310,11 @@ void EscpPrinter::escape(uint8_t c) {
     }
 }
 
+// All parameters of cmd_ have arrived in args_.
 void EscpPrinter::execArgs() {
     uint8_t n = args_[0];
     switch (cmd_) {
-        case '!':
+        case '!':  // Master Select: several modes at once, one bit each
             elite_ = n & 1;
             cond_ = n & 4;
             emph_ = n & 8;
@@ -294,17 +323,17 @@ void EscpPrinter::execArgs() {
             italic_ = n & 64;
             ul_ = n & 128;
             break;
-        case '-': ul_ = n & 1; break;
-        case '/': vChannel_ = n & 7; break;
-        case '3': lineSpacing_ = n; break;
-        case 'A': lineSpacing_ = n * PIN_ROWS; break;
-        case 'J':
+        case '-': ul_ = n & 1; break;                  // underline
+        case '/': vChannel_ = n & 7; break;            // vertical tab channel
+        case '3': lineSpacing_ = n; break;             // line spacing n/216 inch
+        case 'A': lineSpacing_ = n * PIN_ROWS; break;  // line spacing n/72 inch
+        case 'J':                                      // feed paper n/216 inch now
             flushLine();
             advance(n);
             if (text_) text_->microFeed(n);
             break;
-        case 'N': skipPerf_ = n * lineSpacing_; break;
-        case 'Q': {
+        case 'N': skipPerf_ = n * lineSpacing_; break;  // skip n lines over the perforation
+        case 'Q': {                                       // right margin at column n
             float m = n * pitch();
             if (m > MAX_RIGHT) m = MAX_RIGHT;
             if (m > leftMargin_) {
@@ -313,7 +342,7 @@ void EscpPrinter::execArgs() {
             }
             break;
         }
-        case 'l': {
+        case 'l': {  // left margin at column n
             float m = n * pitch();
             if (m < rightMargin_) {
                 leftMargin_ = m;
@@ -321,23 +350,23 @@ void EscpPrinter::execArgs() {
             }
             break;
         }
-        case 'R': if (n < font::NUM_COUNTRIES) country_ = n; break;
-        case 'S': script_ = (n & 1) ? 2 : 1; break;
-        case 'U': unidir_ = n & 1; break;
-        case 'W': expW_ = n & 1; break;
-        case 'a': justify_ = n & 3; break;
-        case 'm': graphChars_ = (n & 4) != 0; break;
-        case 's': halfSpeed_ = n & 1; break;
-        case 'x': nlq_ = n & 1; break;
+        case 'R': if (n < font::NUM_COUNTRIES) country_ = n; break;  // international character set
+        case 'S': script_ = (n & 1) ? 2 : 1; break;  // 0 superscript, 1 subscript
+        case 'U': unidir_ = n & 1; break;            // unidirectional printing
+        case 'W': expW_ = n & 1; break;              // expanded
+        case 'a': justify_ = n & 3; break;           // NLQ: 0 left, 1 centre, 2 right, 3 full
+        case 'm': graphChars_ = (n & 4) != 0; break; // ESC m 4: 128-159 are graphics characters
+        case 's': halfSpeed_ = n & 1; break;         // half-speed (quiet) printing
+        case 'x': nlq_ = n & 1; break;               // NLQ on/off
         case EM: break;  // cut-sheet feeder
-        case 'b':
+        case 'b':  // vertical tabs for channel n; the list follows
             tabCmd_ = 'b';
             tabChannel_ = n & 7;
             tabCount_ = 0;
             tabLast_ = 0;
             state_ = S_TABS;
             break;
-        case 'C':
+        case 'C':  // form length: ESC C n (lines) or ESC C 0 n (inches)
             if (have_ == 1 && n == 0) {
                 needArgs('C', 2);  // ESC C 0 n: length in inches
                 args_[0] = 0;
@@ -356,8 +385,8 @@ void EscpPrinter::execArgs() {
                 setTopOfForm();
             }
             break;
-        case '%': ramSet_ = n & 1; break;
-        case '?': {
+        case '%': ramSet_ = n & 1; break;  // select the user-defined (RAM) characters
+        case '?': {                        // change the density used by ESC K/L/Y/Z
             int idx = -1;
             switch (args_[0]) {
                 case 'K': idx = 0; break;
@@ -368,7 +397,7 @@ void EscpPrinter::execArgs() {
             if (idx >= 0 && args_[1] <= 6) graphMap_[idx] = args_[1];
             break;
         }
-        case 'e': {
+        case 'e': {  // tab stops every n characters (horizontal) or lines (vertical)
             int step = args_[1];
             if ((args_[0] & 1) == 0) {
                 nTabs_ = 0;
@@ -393,7 +422,7 @@ void EscpPrinter::execArgs() {
             }
             break;
         }
-        case 'f': {
+        case 'f': {  // skip n characters (horizontal) or n lines (vertical)
             int count = args_[1];
             if ((args_[0] & 1) == 0) {
                 for (int i = 0; i < count; i++) printChar(' ', 0);
@@ -408,12 +437,12 @@ void EscpPrinter::execArgs() {
             startGraphics(graphMap_[idx], args_[0] | (args_[1] << 8), false);
             break;
         }
-        case '*': startGraphics(args_[0], args_[1] | (args_[2] << 8), false); break;
-        case '^': startGraphics((args_[0] & 1) ? 1 : 0, args_[1] | (args_[2] << 8), true); break;
+        case '*': startGraphics(args_[0], args_[1] | (args_[2] << 8), false); break;  // any density
+        case '^': startGraphics((args_[0] & 1) ? 1 : 0, args_[1] | (args_[2] << 8), true); break;  // 9-pin
         case ':':
             for (int i = 0; i < 128; i++) ram_[i].defined = false;  // RAM = copy of ROM
             break;
-        case '&':
+        case '&':  // define user characters args_[1]..args_[2]; their data follows
             ucCode_ = args_[1];
             ucEnd_ = args_[2];
             ucIdx_ = 0;
@@ -425,6 +454,9 @@ void EscpPrinter::execArgs() {
     }
 }
 
+// One byte of a tab-stop list (ESC D, ESC B, ESC b). Stops are column or
+// line numbers in increasing order; the list ends with NUL, with a number not
+// larger than the previous one, or when the maximum count is reached.
 void EscpPrinter::tabByte(uint8_t b) {
     int maxTabs = tabCmd_ == 'D' ? 32 : 16;
     if (b == 0 || (tabCount_ > 0 && b <= tabLast_) || tabCount_ >= maxTabs) {
@@ -450,6 +482,9 @@ void EscpPrinter::tabByte(uint8_t b) {
     }
 }
 
+// One byte of user-defined character data (ESC &). A draft character is an
+// attribute byte (bit 7: use the top 8 pins rather than the bottom 8) and 11
+// column bytes.
 void EscpPrinter::userCharByte(uint8_t b) {
     if (ucIdx_ < (int)sizeof(ucBuf_)) ucBuf_[ucIdx_] = b;
     ucIdx_++;
@@ -472,6 +507,8 @@ void EscpPrinter::userCharByte(uint8_t b) {
 // ---------------------------------------------------------------------------
 // Characters
 
+// The style the next character will be printed in, after applying the
+// combinations the printer does not allow.
 uint16_t EscpPrinter::currentFlags() const {
     bool elite = elite_, cond = cond_, emph = emph_, ds = ds_;
     if (nlq_) {
@@ -498,6 +535,7 @@ uint16_t EscpPrinter::currentFlags() const {
     return f;
 }
 
+// Character width in 1/240 inch: 24 = 10 cpi (pica), 20 = 12 cpi (elite).
 float EscpPrinter::cellWidth(uint16_t f) {
     float w;
     if (f & F_ELITE) w = (f & F_COND) ? 12.0f : 20.0f;  // 20 cpi / 12 cpi
@@ -506,6 +544,9 @@ float EscpPrinter::cellWidth(uint16_t f) {
     return w;
 }
 
+// Adds a character to the line. If it does not fit before the right margin,
+// the line is printed first and the character starts a new line, as on the
+// real printer.
 void EscpPrinter::printChar(uint8_t code, uint16_t extraFlags) {
     uint16_t f = currentFlags() | extraFlags;
     float w = cellWidth(f);
@@ -525,12 +566,15 @@ void EscpPrinter::printChar(uint8_t code, uint16_t extraFlags) {
     hpos_ += w;
 }
 
+// The 12 pin columns of a character: a special graphics character, a
+// user-defined character, or the ROM font.
 void EscpPrinter::glyphFor(const PendingChar& pc, uint16_t cols[12]) const {
     if (pc.flags & F_GRAPHIC) {
         font::graphicGlyph(pc.code, cols);
         return;
     }
     if ((pc.flags & F_RAM) && pc.code < 128 && ram_[pc.code].defined) {
+        // Convert the 8-bit columns (bit 7 = top) to 9-pin masks (bit 0 = top).
         const UserChar& u = ram_[pc.code];
         for (int p = 0; p < 11; p++) {
             uint16_t m = 0;
@@ -545,12 +589,16 @@ void EscpPrinter::glyphFor(const PendingChar& pc, uint16_t cols[12]) const {
     font::romGlyph(pc.code, pc.country, dip_.slashedZero, cols);
 }
 
+// The character to put in the text capture. User-defined characters can look
+// like anything, so their code is used as it is.
 uint32_t EscpPrinter::unicodeFor(const PendingChar& pc) const {
     if (pc.flags & F_GRAPHIC) return font::graphicUnicode(pc.code);
     if ((pc.flags & F_RAM) && pc.code < 128 && ram_[pc.code].defined) return pc.code;
     return font::romUnicode(pc.code, pc.country);
 }
 
+// Draws one character onto the raster with all its style effects, and counts
+// the columns that fired and the dots printed (for the sound).
 void EscpPrinter::renderChar(const PendingChar& pc, int& ncols, int& ndots) {
     uint16_t cols[12];
     glyphFor(pc, cols);
@@ -571,6 +619,9 @@ void EscpPrinter::renderChar(const PendingChar& pc, int& ncols, int& ndots) {
         }
     }
 
+    // Prints one dot, repeated as the style requires: expanded doubles it
+    // one position to the right, emphasized adds one 1/240 inch to the
+    // right, double-strike one 1/216 inch lower.
     auto plot = [&](float x, int y) {
         raster_.dot(x, y);
         if (exp) raster_.dot(x + s, y);
@@ -583,6 +634,7 @@ void EscpPrinter::renderChar(const PendingChar& pc, int& ncols, int& ndots) {
             if (exp) raster_.dot(x + s, y + 1);
         }
     };
+    // Paper row of a pin. `half` is half a pin lower (NLQ smoothing).
     auto rowOf = [&](int pin, bool half) -> int {
         if (script) {
             int base = vpos_ + (script == 2 ? 4 * PIN_ROWS : 0);
@@ -591,6 +643,7 @@ void EscpPrinter::renderChar(const PendingChar& pc, int& ncols, int& ndots) {
         }
         return vpos_ + pin * PIN_ROWS + (half ? 2 : 0);
     };
+    // Italic: each pin row is shifted right in proportion to its height.
     auto slant = [&](int pin) -> float { return (f & F_ITALIC) ? (6 - pin) * s * 0.45f : 0.0f; };
 
     for (int p = 0; p < 12; p++) {
@@ -608,6 +661,7 @@ void EscpPrinter::renderChar(const PendingChar& pc, int& ncols, int& ndots) {
         }
     }
 
+    // Underline: a row of dots across the whole cell, on the 9th pin.
     if (f & F_UL) {
         int steps = exp ? 24 : 12;
         for (int k = 0; k < steps; k++) {
@@ -618,6 +672,9 @@ void EscpPrinter::renderChar(const PendingChar& pc, int& ncols, int& ndots) {
     }
 }
 
+// Prints the collected line: applies justification, draws every character,
+// passes the text on and reports the head's movements. `wrapped` is true when
+// the line ended because it was full (only those lines are fully justified).
 void EscpPrinter::flushLine(bool wrapped) {
     if (lineN_ == 0) return;
 
@@ -633,6 +690,8 @@ void EscpPrinter::flushLine(bool wrapped) {
                     float shift = justify_ == 1 ? avail / 2 : avail;
                     for (int i = 0; i < lineN_; i++) line_[i].x += shift;
                 } else if (wrapped) {
+                    // Full justification: spread the spare space over the
+                    // gaps between words.
                     int first = 0;
                     while (first < last && line_[first].code == ' ') first++;
                     int spaces = 0;
@@ -678,6 +737,10 @@ void EscpPrinter::flushLine(bool wrapped) {
         unidirOnce_ = false;
         return;
     }
+    // Head movement. Like the real printer, print in whichever direction is
+    // nearer the head's current position, unless unidirectional printing is
+    // on. Double-strike, NLQ and scripts take a second pass, in the other
+    // direction, after a 1/216 inch paper step.
     float minX = ev[0].x0, maxX = ev[nev - 1].x1;
     bool ltr = unidir_ || unidirOnce_ || fabsf(mechX_ - minX) <= fabsf(mechX_ - maxX);
     unidirOnce_ = false;
@@ -700,28 +763,35 @@ void EscpPrinter::flushLine(bool wrapped) {
 // ---------------------------------------------------------------------------
 // Paper movement
 
+// Paper and head positions only change here; the line has already been
+// printed by the caller.
 void EscpPrinter::carriageReturn() {
     hpos_ = leftMargin_;
 }
 
+// Feeds the paper `rows`/216 inch, starting a new page whenever the form
+// length is passed.
 void EscpPrinter::advance(int rows) {
     if (rows <= 0) return;
     mech(MECH_FEED, 0, 0, (float)rows, 0, 0);
     vpos_ += rows;
-    raster_.releaseAbove(vpos_);
+    raster_.releaseAbove(vpos_);  // nothing can be printed above the head any more
     while (vpos_ >= pageLen_) {
         raster_.finishPage(pageLen_);
         vpos_ -= pageLen_;
     }
 }
 
+// One line at the current spacing; then, if skip-over-perforation is on and
+// the bottom margin has been reached, on to the next page.
 void EscpPrinter::lineFeed() {
-    expSO_ = false;
+    expSO_ = false;  // one-line expanded (SO) ends with the line
     advance(lineSpacing_);
     if (text_) text_->lineFeed();
     if (skipPerf_ > 0 && vpos_ > 0 && vpos_ >= pageLen_ - skipPerf_) formFeed();
 }
 
+// To the top of the next form.
 void EscpPrinter::formFeed() {
     expSO_ = false;
     int rows = pageLen_ - vpos_;
@@ -731,6 +801,8 @@ void EscpPrinter::formFeed() {
     if (text_) text_->formFeed();
 }
 
+// To the next vertical tab stop of the current channel; a line feed if the
+// channel has none, a form feed if there is none further down this page.
 void EscpPrinter::verticalTab() {
     expSO_ = false;
     int ch = vChannel_;
@@ -752,6 +824,8 @@ void EscpPrinter::verticalTab() {
     formFeed();
 }
 
+// Makes the current paper position the top of form (power-on, ESC @, ESC C).
+// Whatever has been printed so far is ended as a page of its own.
 void EscpPrinter::setTopOfForm() {
     if (vpos_ > 0) raster_.finishPage(vpos_);
     vpos_ = 0;
@@ -759,6 +833,11 @@ void EscpPrinter::setTopOfForm() {
 
 // ---------------------------------------------------------------------------
 // Bit-image graphics
+//
+// Each data byte is one column of 8 pins, bit 7 = top pin. With ESC ^ each
+// column takes two bytes: the first for the top 8 pins, bit 7 of the second
+// for the 9th. Columns are drawn as they arrive, starting at the current
+// position; afterwards the print position is just after the last column.
 
 void EscpPrinter::startGraphics(int mode, int columns, bool ninePin) {
     flushLine();
@@ -801,6 +880,8 @@ void EscpPrinter::graphicsByte(uint8_t b) {
     }
 }
 
+// Draws one column at graphX_ and moves on. For the sound, columns are
+// reported in groups of GRAPHICS_CHUNK, not one event per column.
 void EscpPrinter::graphicsColumn(uint16_t pins) {
     // Columns beyond the right margin are discarded.
     if (graphX_ < rightMargin_) {
@@ -820,6 +901,7 @@ void EscpPrinter::graphicsColumn(uint16_t pins) {
     if (graphX_ - chunkX0_ >= GRAPHICS_CHUNK * graphStep_) flushGraphicsChunk(false);
 }
 
+// Reports the columns drawn since the last report as one head movement.
 void EscpPrinter::flushGraphicsChunk(bool final) {
     float end = graphX_ < rightMargin_ ? graphX_ : rightMargin_;
     if (chunkCols_ > 0) {
@@ -834,7 +916,9 @@ void EscpPrinter::flushGraphicsChunk(bool final) {
 }
 
 // ---------------------------------------------------------------------------
+// Mechanical events
 
+// Packs and sends one event; positions are rounded and clamped to 16 bits.
 void EscpPrinter::mech(uint8_t type, uint8_t speed, float x0, float x1, int ncols, int dots) {
     if (!mech_) return;
     auto clamp16 = [](float v) -> uint16_t {

@@ -24,14 +24,16 @@ private:
     void put(const char* s, int n);
     void putUtf8(uint32_t cp);
 
-    static constexpr int MAX_COLS = 256;
+    static constexpr int MAX_COLS = 256;  // characters per line kept (condensed elite has 160)
     ByteSink* out_ = nullptr;
+    // The line being built: the character in each column and the horizontal
+    // position (1/240 inch) at which it was printed.
     uint32_t cps_[MAX_COLS];
     float xs_[MAX_COLS];
-    int n_ = 0;
-    float endX_ = 0;
-    int micro_ = 0;
+    int n_ = 0;          // columns used
+    float endX_ = 0;     // right edge of the last character
+    int micro_ = 0;      // small paper movements (1/216 inch) not yet turned into line breaks
     uint32_t written_ = 0;
-    char buf_[256];
+    char buf_[256];      // output is written in blocks of up to 256 bytes
     int bufLen_ = 0;
 };

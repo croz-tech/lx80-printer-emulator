@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (c) 2026 Steve Crozier
+// Plain-text capture; see text_writer.h.
 #include "text_writer.h"
 
 #include <math.h>
@@ -24,9 +25,14 @@ void TextWriter::end() {
     out_ = nullptr;
 }
 
+// Called by the emulator for every printed character, with its position and
+// width in 1/240 inch.
 void TextWriter::placeChar(float x, float width, uint32_t cp) {
-    if (width <= 0) width = 24;
+    if (width <= 0) width = 24;  // 1/10 inch, pica
     micro_ = 0;
+    // To the right of what is already on the line (allowing half a character
+    // of overlap): fill the gap with as many spaces as characters of this
+    // width would fit, then append.
     if (n_ == 0 || x >= endX_ - width * 0.5f) {
         int spaces = n_ == 0 ? (int)lroundf(x / width) : (int)lroundf((x - endX_) / width);
         float sx = n_ == 0 ? 0 : endX_;
@@ -42,14 +48,15 @@ void TextWriter::placeChar(float x, float width, uint32_t cp) {
         endX_ = x + width;
         return;
     }
-    // Over-strike: find the column under this position.
+    // Further left: the character is being printed over one already on the
+    // line (after a CR or backspace). Find the column under this position.
     int i = 0;
     for (int k = 0; k < n_; k++) {
         if (xs_[k] <= x + width * 0.5f) i = k;
         else break;
     }
-    if (cp == ' ') return;
-    if (cp == '_' && cps_[i] != ' ') return;  // underlining by over-strike
+    if (cp == ' ') return;                    // printing a space changes nothing
+    if (cp == '_' && cps_[i] != ' ') return;  // underlining by over-strike keeps the letter
     cps_[i] = cp;
 }
 
@@ -59,6 +66,9 @@ void TextWriter::lineFeed() {
     micro_ = 0;
 }
 
+// Small paper movements (ESC J, often used in graphics or for fine line
+// spacing). They are added up; once they reach 1/9 inch (24/216) the line is
+// ended, with one line break per 1/6 inch moved (at least one).
 void TextWriter::microFeed(int rows216) {
     micro_ += rows216;
     if (micro_ >= 24) {
@@ -79,6 +89,7 @@ void TextWriter::formFeed() {
     micro_ = 0;
 }
 
+// Writes the line, without trailing spaces.
 void TextWriter::flushLine() {
     int n = n_;
     while (n > 0 && cps_[n - 1] == ' ') n--;
@@ -87,6 +98,8 @@ void TextWriter::flushLine() {
     endX_ = 0;
 }
 
+// Encodes a character as UTF-8 (1-3 bytes; the printer's characters are all
+// in the Basic Multilingual Plane).
 void TextWriter::putUtf8(uint32_t cp) {
     char b[4];
     int n;

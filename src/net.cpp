@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (c) 2026 Steve Crozier
+// Wi-Fi management. See net.h for the behaviour seen by the user.
 #include "net.h"
 
 #include <DNSServer.h>
@@ -13,17 +14,31 @@
 
 namespace net {
 
+// States of the Wi-Fi state machine run by loop():
+//
+//   ST_AP_ONLY     No network configured: only the setup access point runs.
+//   ST_CONNECTING  Joining the configured network. If that takes longer than
+//                  STA_CONNECT_TIMEOUT_MS, move to ST_FALLBACK.
+//   ST_FALLBACK    The network could not be joined: the access point is up so
+//                  the device can be reconfigured, and joining is retried
+//                  every minute while nobody is using the access point.
+//   ST_CONNECTED   Joined. The access point (if it was up) is switched off
+//                  after AP_LINGER_MS once nobody is connected to it, so a
+//                  phone used for setup is not cut off mid-way.
 enum State { ST_AP_ONLY, ST_CONNECTING, ST_CONNECTED, ST_FALLBACK };
 
 static State state = ST_AP_ONLY;
-static bool apOn = false;
-static bool mdnsOn = false;
-static DNSServer dns;
-static uint32_t stateSince = 0, connectedSince = 0, lastRetry = 0;
+static bool apOn = false;    // the setup access point is running
+static bool mdnsOn = false;  // the <hostname>.local name is being announced
+static DNSServer dns;        // captive-portal DNS, only while the access point runs
+static uint32_t stateSince = 0, connectedSince = 0, lastRetry = 0;  // millis() timestamps
 
+// Starts the open setup access point. A DNS server answers every name with
+// the ESP32's own address, so phones and laptops that check for internet
+// access on joining are sent to the setup page (a "captive portal").
 static void startAP() {
     if (apOn) return;
-    WiFi.mode(WIFI_AP_STA);  // STA side is needed for scanning as well
+    WiFi.mode(WIFI_AP_STA);  // keep the station side too: it is needed for network scans
     WiFi.softAP(AP_SSID);
     dns.setErrorReplyCode(DNSReplyCode::NoError);
     dns.start(53, "*", WiFi.softAPIP());
@@ -40,6 +55,8 @@ static void stopAP() {
     Serial.println("Access point stopped");
 }
 
+// Starts joining the configured network (as a "station"). The Wi-Fi driver
+// keeps trying in the background; loop() watches the result.
 static void startSTA() {
     WiFi.mode(apOn ? WIFI_AP_STA : WIFI_STA);
     WiFi.setAutoReconnect(true);
@@ -49,18 +66,26 @@ static void startSTA() {
     Serial.printf("Connecting to \"%s\"\n", g_settings.ssid.c_str());
 }
 
+// Called once each time the network is joined.
 static void onConnected() {
     state = ST_CONNECTED;
     connectedSince = millis();
     Serial.printf("Connected, IP %s\n", WiFi.localIP().toString().c_str());
+
+    // Announce http://<hostname>.local (multicast DNS). Restart it, as the IP
+    // address may have changed since last time.
     if (mdnsOn) MDNS.end();
     mdnsOn = MDNS.begin(g_settings.hostname.c_str());
     if (mdnsOn) MDNS.addService("http", "tcp", 80);
+
+    // Set the clock from the internet, for the dates of saved prints.
     configTzTime(g_settings.tz.c_str(), "pool.ntp.org", "time.google.com");
 }
 
 void begin() {
-    WiFi.persistent(false);  // credentials live in our own settings
+    // The Wi-Fi driver can store credentials in flash itself; it is told not
+    // to, because they are kept with the other settings (settings.cpp).
+    WiFi.persistent(false);
     WiFi.setHostname(g_settings.hostname.c_str());
     if (g_settings.ssid.isEmpty()) {
         startAP();
@@ -70,6 +95,8 @@ void begin() {
     }
 }
 
+// Runs the state machine described at the top of this file. Called from the
+// Arduino loop() every few milliseconds.
 void loop() {
     if (apOn) dns.processNextRequest();
     bool conn = WiFi.status() == WL_CONNECTED;
@@ -79,6 +106,7 @@ void loop() {
         case ST_AP_ONLY:
             led::setMode(led::LED_AP);
             break;
+
         case ST_CONNECTING:
             led::setMode(led::LED_CONNECTING);
             if (conn) {
@@ -90,17 +118,20 @@ void loop() {
                 lastRetry = now;
             }
             break;
+
         case ST_FALLBACK:
             led::setMode(led::LED_AP);
             if (conn) {
                 onConnected();
             } else if (now - lastRetry > 60000 && WiFi.softAPgetStationNum() == 0) {
-                // Retry only when nobody is using the access point: scanning
-                // for the network hops channels and disturbs AP clients.
+                // Retry only when nobody is using the access point: searching
+                // for the network hops between radio channels, which would
+                // disturb a phone connected to the access point.
                 lastRetry = now;
                 WiFi.begin(g_settings.ssid.c_str(), g_settings.pass.c_str());
             }
             break;
+
         case ST_CONNECTED:
             led::setMode(led::LED_CONNECTED);
             if (!conn) {
@@ -118,7 +149,7 @@ void connect(const String& ssid, const String& pass) {
     g_settings.ssid = ssid;
     g_settings.pass = pass;
     settingsSaveWifi();
-    WiFi.disconnect(false);
+    WiFi.disconnect(false);  // leave any current network, keep the radio on
     startSTA();
 }
 
@@ -131,7 +162,7 @@ void forget() {
         MDNS.end();
         mdnsOn = false;
     }
-    WiFi.disconnect(false, true);
+    WiFi.disconnect(false, true);  // second argument: also erase the driver's own copy
     startAP();
     state = ST_AP_ONLY;
 }
@@ -149,10 +180,12 @@ Info info() {
     i.ssid = g_settings.ssid;
     i.staIp = i.staConnected ? WiFi.localIP().toString() : String("");
     i.apIp = apOn ? WiFi.softAPIP().toString() : String("");
-    i.rssi = i.staConnected ? WiFi.RSSI() : 0;
+    i.rssi = i.staConnected ? WiFi.RSSI() : 0;  // signal strength, dBm
     return i;
 }
 
+// Before NTP has set it, the clock starts at 1970. Any time after September
+// 2020 means it has been set.
 bool timeValid() { return time(nullptr) > 1600000000; }
 
 bool apActive() { return apOn; }

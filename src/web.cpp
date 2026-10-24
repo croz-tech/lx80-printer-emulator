@@ -1,5 +1,26 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (c) 2026 Steve Crozier
+// Web interface.
+//
+// The page itself (web_ui.h) is a single HTML file with its own JavaScript.
+// It talks to the small JSON API below. The server is the Arduino WebServer,
+// which handles one request at a time from loop() on core 1.
+//
+//   GET  /                  the web page
+//   GET  /api/status        firmware, network, storage, current job, port statistics
+//   GET  /api/files         stored prints: name, size, time, still being written
+//   POST /api/delete        name=<file>: delete one print file
+//   POST /api/deleteall     delete every print file not in use
+//   GET  /api/settings      all settings, plus the list of character-set names
+//   POST /api/settings      change any of the settings (form fields, same names)
+//   GET  /api/scan          start / poll a Wi-Fi network scan
+//   POST /api/wifi          ssid=, pass=: save and join a network
+//   POST /api/forget        forget the network, back to access-point mode
+//   POST /api/print         file upload: printed as if sent to the port
+//   POST /api/testpage      print the built-in self-test page
+//   POST /api/endjob        end the current job now instead of waiting
+//   POST /api/reboot        restart the ESP32
+//   GET  /prints/<file>     download a print (?dl for "save as")
 #include "web.h"
 
 #include <LittleFS.h>
@@ -25,8 +46,12 @@ namespace web {
 
 static WebServer server(80);
 
-// ---- helpers ------------------------------------------------------------------
+// ---- Helpers ------------------------------------------------------------------
+// JSON is built by hand with Strings: the responses are small and this avoids
+// a JSON library.
 
+// Returns `s` as a quoted JSON string, escaping quotes, backslashes and
+// control characters.
 static String jsonStr(const String& s) {
     String o = "\"";
     for (size_t i = 0; i < s.length(); i++) {
@@ -45,6 +70,7 @@ static String jsonStr(const String& s) {
     return o + "\"";
 }
 
+// A bool as a JSON literal.
 static const char* b(bool v) { return v ? "true" : "false"; }
 
 static void sendJson(const String& body, int code = 200) {
@@ -58,10 +84,15 @@ static void sendError(int code, const char* msg) {
     sendJson(String("{\"ok\":false,\"error\":") + jsonStr(msg) + "}", code);
 }
 
+// Accepts only a plain file name, so a request cannot reach outside the
+// prints folder (no "/" and no "..").
 static bool validName(const String& n) {
     return n.length() > 0 && n.length() < 40 && n.indexOf('/') < 0 && n.indexOf("..") < 0;
 }
 
+// Reads a form field as a bool / a number clamped to [lo, hi]. A field that
+// was not sent leaves the setting as it is, so the page may send just the
+// fields it wants to change.
 static bool argBool(const char* name, bool current) {
     if (!server.hasArg(name)) return current;
     String v = server.arg(name);
@@ -76,17 +107,19 @@ static long argInt(const char* name, long current, long lo, long hi) {
     return v;
 }
 
-// ---- handlers -----------------------------------------------------------------
+// ---- Request handlers ---------------------------------------------------------
 
+// The page is stored in flash (PROGMEM) and sent as it is.
 static void handleIndex() {
     server.sendHeader("Cache-Control", "no-cache");
     server.send_P(200, "text/html", INDEX_HTML);
 }
 
+// Everything the Status tab shows, refreshed by the page every few seconds.
 static void handleStatus() {
     net::Info ni = net::info();
     printer::Status ps = printer::status();
-    String t = "";
+    String t = "";  // stays empty until the clock has been set from the internet
     if (net::timeValid()) {
         time_t now = time(nullptr);
         struct tm tm;
@@ -113,11 +146,18 @@ static void handleStatus() {
     j += ",\"storageFull\":" + String(b(ps.storageFull));
     j += ",\"rxBytes\":" + String(parport::bytesReceived());
     j += ",\"buffered\":" + String((uint32_t)parport::buffered());
+    parport::Stats port = parport::stats();
+    j += ",\"port\":{\"holding\":" + String(b(port.holding)) + ",\"holds\":" + String(port.holdCount) +
+         ",\"maxHoldMs\":" + String(port.maxHoldMs) + ",\"maxGapMs\":" + String(port.maxStrobeGapMs) +
+         ",\"sinceStrobeMs\":" + String(port.msSinceStrobe) + ",\"longStrobes\":" + String(port.longStrobes) + "}";
     j += ",\"heap\":" + String(ESP.getFreeHeap());
     j += "}";
     sendJson(j);
 }
 
+// Lists the files in the prints folder. The page groups them into jobs by the
+// "jobNNNNN" at the start of each name. "busy" marks files of the job still
+// being printed.
 static void handleFiles() {
     String j = "[";
     File dir = LittleFS.open(PRINTS_DIR);
@@ -126,7 +166,7 @@ static void handleFiles() {
         for (File f = dir.openNextFile(); f; f = dir.openNextFile()) {
             if (f.isDirectory()) continue;
             String name = f.name();
-            int slash = name.lastIndexOf('/');
+            int slash = name.lastIndexOf('/');  // some LittleFS versions return the full path
             if (slash >= 0) name = name.substring(slash + 1);
             if (!first) j += ",";
             first = false;
@@ -147,6 +187,8 @@ static void handleDelete() {
     sendOk();
 }
 
+// Deleting while iterating over a directory is unreliable, so the names are
+// collected first and deleted afterwards.
 static void handleDeleteAll() {
     std::vector<String> names;
     File dir = LittleFS.open(PRINTS_DIR);
@@ -175,7 +217,6 @@ static void handleGetSettings() {
     j += ",\"crop\":" + String(b(s.crop));
     j += ",\"topOffset\":" + String(s.topOffset);
     j += ",\"jobTimeout\":" + String(s.jobTimeout);
-    j += ",\"portLatch\":" + String(b(s.portLatch));
     j += ",\"sound\":" + String(b(s.sound));
     j += ",\"volume\":" + String(s.volume);
     j += ",\"realtime\":" + String(b(s.realtime));
@@ -198,6 +239,8 @@ static void handleGetSettings() {
     sendJson(j);
 }
 
+// Applies the submitted settings, saves them and passes them on to the parts
+// of the firmware that use them. Out-of-range numbers are clamped.
 static void handlePostSettings() {
     Settings& s = g_settings;
     DipSwitches& d = s.dip;
@@ -208,7 +251,6 @@ static void handlePostSettings() {
     s.crop = argBool("crop", s.crop);
     s.topOffset = argInt("topOffset", s.topOffset, 0, 108);
     s.jobTimeout = argInt("jobTimeout", s.jobTimeout, 1, 3600);
-    s.portLatch = argBool("portLatch", s.portLatch);
     s.sound = argBool("sound", s.sound);
     s.volume = argInt("volume", s.volume, 0, 100);
     s.realtime = argBool("realtime", s.realtime);
@@ -220,6 +262,7 @@ static void handlePostSettings() {
     d.autoLineFeed = argBool("autoLineFeed", d.autoLineFeed);
     d.softwareSelect = argBool("softwareSelect", d.softwareSelect);
     d.slashedZero = argBool("slashedZero", d.slashedZero);
+    // A host name may contain only letters, digits and hyphens.
     if (server.hasArg("hostname")) {
         String h = server.arg("hostname");
         h.trim();
@@ -231,7 +274,7 @@ static void handlePostSettings() {
         s.tz = server.arg("tz");
         s.tz.trim();
         if (s.tz.isEmpty()) s.tz = DEFAULT_TZ;
-        setenv("TZ", s.tz.c_str(), 1);
+        setenv("TZ", s.tz.c_str(), 1);  // takes effect at once
         tzset();
     }
     settingsSave();
@@ -240,6 +283,8 @@ static void handlePostSettings() {
     sendOk();
 }
 
+// A scan takes a few seconds, so it runs in the background: the first request
+// starts it and the page polls until the result is ready.
 static void handleScan() {
     int n = WiFi.scanComplete();
     if (n == WIFI_SCAN_FAILED) {
@@ -258,6 +303,8 @@ static void handleScan() {
     sendJson(j);
 }
 
+// The reply is sent before switching networks, because the switch may cut
+// off the browser that asked for it (if it is connected to the access point).
 static void handleWifi() {
     String ssid = server.arg("ssid");
     String pass = server.arg("pass");
@@ -273,6 +320,8 @@ static void handleForget() {
     net::forget();
 }
 
+// Called repeatedly by the WebServer as the uploaded file arrives in chunks;
+// each chunk is queued as if it had come in through the parallel port.
 static void handleUpload() {
     HTTPUpload& up = server.upload();
     if (up.status == UPLOAD_FILE_WRITE && up.currentSize) parport::inject(up.buf, up.currentSize);
@@ -302,8 +351,12 @@ static const char* contentType(const String& name) {
     return "application/octet-stream";
 }
 
-// WebServer::streamFile() drops the rest of a chunk when the socket only
-// accepts part of it, which truncates downloads; keep sending the remainder.
+// Sends a file's contents to the browser.
+// WebServer::streamFile() drops the rest of a chunk when the network only
+// accepts part of it, which truncated downloads; this keeps sending the
+// remainder. It gives up if the browser disconnects or nothing can be sent
+// for 10 s. The buffer is allocated per download because static RAM is
+// nearly full.
 static void sendBody(File& f) {
     constexpr size_t CHUNK = 1460;
     std::unique_ptr<uint8_t[]> mem(new (std::nothrow) uint8_t[CHUNK]);
@@ -328,6 +381,7 @@ static void sendBody(File& f) {
     }
 }
 
+// Serves /prints/<file>. Returns false if the URI is not a stored print.
 static bool serveFile(const String& uri) {
     String prefix = PRINTS_DIR "/";
     if (!uri.startsWith(prefix)) return false;
@@ -336,6 +390,7 @@ static bool serveFile(const String& uri) {
     File f = LittleFS.open(uri, "r");
     if (!f || f.isDirectory()) return false;
     if (server.hasArg("dl")) server.sendHeader("Content-Disposition", "attachment; filename=\"" + name + "\"");
+    // A file still being written changes, so the browser must not cache it.
     server.sendHeader("Cache-Control", printer::fileInUse(name) ? "no-store" : "max-age=60");
     server.setContentLength(f.size());
     server.send(200, contentType(name), "");
@@ -344,9 +399,13 @@ static bool serveFile(const String& uri) {
     return true;
 }
 
+// Everything not registered in begin(): stored prints, captive-portal
+// redirects, or a 404.
 static void handleNotFound() {
     if (server.method() == HTTP_GET && serveFile(server.uri())) return;
-    // Captive portal: send any other host name to the setup page.
+    // Captive portal: while the access point is running, a request for any
+    // other host name (a phone checking for internet access, say) is
+    // redirected to the setup page.
     if (net::apActive()) {
         String host = server.hostHeader();
         String apIp = WiFi.softAPIP().toString();
@@ -370,6 +429,7 @@ void begin() {
     server.on("/api/scan", HTTP_GET, handleScan);
     server.on("/api/wifi", HTTP_POST, handleWifi);
     server.on("/api/forget", HTTP_POST, handleForget);
+    // The upload handler receives the file; the first lambda answers once it is complete.
     server.on("/api/print", HTTP_POST, []() { sendOk(); }, handleUpload);
     server.on("/api/testpage", HTTP_POST, handleTestPage);
     server.on("/api/endjob", HTTP_POST, handleEndJob);
@@ -378,6 +438,7 @@ void begin() {
     server.begin();
 }
 
+// Handles at most one pending request; called from the Arduino loop().
 void loop() { server.handleClient(); }
 
 }  // namespace web

@@ -1,6 +1,20 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Copyright (c) 2026 Steve Crozier
 // Single-page web interface served at "/".
+//
+// One self-contained HTML file (styles and script inline, no external files,
+// so it also works on the setup access point without internet). It has four
+// tabs:
+//   Prints    stored jobs with thumbnails, viewer, download and delete;
+//             storage gauge; self-test page; print an uploaded file.
+//   Settings  output, sound, DIP switches and device settings.
+//   Network   join a Wi-Fi network (with scan) or forget it.
+//   Status    firmware, uptime, clock, port and memory figures.
+// All data comes from the JSON API in web.cpp. The status is polled every
+// 3 s, and the file list every 5 s while a job is printing.
+//
+// The text is stored in flash (PROGMEM) as a C++ raw string literal, so it
+// can be edited here as ordinary HTML.
 #pragma once
 #include <pgmspace.h>
 
@@ -113,7 +127,6 @@ dialog::backdrop{background:#0008}
 <div class="card"><fieldset><legend>Device</legend><div class="grid">
 <label class="field"><span>Host name (http://<i>name</i>.local, applies after restart)</span><input type="text" name="hostname" maxlength="32"></label>
 <label class="field"><span>Time zone (POSIX TZ)</span><input type="text" name="tz"></label>
-<label class="field"><span>Parallel port hardware (applies after restart)</span><select name="portLatch"><option value="0">Direct: 74LVC245 data buffer</option><option value="1">Latched: 74LVC573 data latch + 74HCT74 BUSY flip-flop</option></select></label>
 </div></fieldset></div>
 <div class="row"><button class="btn primary" type="submit">Save settings</button><button class="btn" type="button" id="btnReboot">Restart device</button></div>
 </form></section>
@@ -138,7 +151,12 @@ dialog::backdrop{background:#0008}
 
 <script>
 const $=s=>document.querySelector(s);
+// ---- Helpers ----
+// S: the last /api/status reply. busyFiles: a file-list request is in flight.
 let S={},busyFiles=false;
+// toast(): a short message at the bottom of the screen.
+// api()/post(): fetch JSON, throwing the server's error message on failure.
+// kb(): human-readable size. esc(): HTML-escape. rows(): fill a two-column table.
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),2600)}
 async function api(p,o){const r=await fetch(p,o);let j={};try{j=await r.json()}catch(e){}if(!r.ok)throw new Error(j.error||r.statusText);return j}
 const post=(p,d)=>api(p,{method:'POST',body:new URLSearchParams(d||{})});
@@ -147,11 +165,13 @@ function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','
 function rows(el,list){$(el).innerHTML=list.map(([k,v])=>`<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join('')}
 function dur(s){const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return (d?d+'d ':'')+h+'h '+m+'m'}
 
+// ---- Tabs: show the chosen section and refresh its data ----
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
  document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));
  document.querySelectorAll('main>section').forEach(s=>s.classList.toggle('hidden',s.id!=='tab-'+b.dataset.tab));
  if(b.dataset.tab==='prints')loadFiles();if(b.dataset.tab==='settings')loadSettings()});
 
+// ---- Status: header chips, storage gauge, Network and Status tables ----
 async function loadStatus(){try{S=await api('/api/status')}catch(e){$('#chipNet').textContent='offline';$('#chipNet').className='chip warn';return}
  const n=S.net,f=S.fs,j=S.job,free=f.total-f.used,pct=f.total?f.used*100/f.total:0;
  $('#bar').firstElementChild.style.width=pct.toFixed(1)+'%';$('#bar').classList.toggle('full',S.storageFull||free<65536);
@@ -163,6 +183,7 @@ async function loadStatus(){try{S=await api('/api/status')}catch(e){$('#chipNet'
  rows('#statusTable',[['Firmware',S.version],['Uptime',dur(S.uptime)],['Clock',S.time||'<span class="muted">not set (needs internet)</span>'],['Bytes received',S.rxBytes.toLocaleString()],['Receive buffer',S.buffered+' bytes'],['Current job',j.active?`#${j.number}: ${j.bytes.toLocaleString()} bytes, ${j.pages} page image(s)`:'none'],['Jobs since start',j.completed],['Paper-out signal',S.paperOut?'<b style="color:var(--warn)">asserted</b>':'clear'],['Free memory',kb(S.heap)]]);
  if(j.active!==S._lastActive){S._lastActive=j.active;if(!$('#tab-prints').classList.contains('hidden'))loadFiles()}}
 
+// ---- Prints: group files into jobs by name (jobNNNNN-pNN.ext), newest first ----
 function parse(n){const m=n.match(/^job(\d+)(?:-p(\d+))?\.(\w+)$/);return m?{job:+m[1],page:m[2]?+m[2]:0,ext:m[3]}:{job:0,page:0,ext:n.split('.').pop()}}
 async function loadFiles(){if(busyFiles)return;busyFiles=true;try{const files=await api('/api/files');const jobs={};
  for(const f of files){const p=parse(f.n);(jobs[p.job]=jobs[p.job]||[]).push(Object.assign(f,p))}
@@ -177,12 +198,14 @@ function fileCard(f){const u='/prints/'+encodeURIComponent(f.n),label=f.page?`Pa
  const prev=f.ext==='png'&&!f.busy?`<img class="thumb" loading="lazy" src="${u}" data-view="${esc(f.n)}" alt="${label}">`:`<div class="icon" data-view="${esc(f.n)}">${esc(f.ext.toUpperCase())}</div>`;
  return `<div class="file">${prev}<div><b>${label}</b> <span class="muted">${kb(f.s)}</span></div><div class="acts"><a href="${u}?dl=1" download>Download</a>${f.busy?'':`<button class="linkbtn" data-del="${esc(f.n)}">Delete</button>`}</div></div>`}
 
+// Clicks in the job list: open the viewer, delete a file or a whole job.
 $('#jobs').onclick=async e=>{const t=e.target;
  if(t.dataset.view)return view(t.dataset.view);
  if(t.dataset.del){if(!confirm('Delete '+t.dataset.del+'?'))return;try{await post('/api/delete',{name:t.dataset.del});loadFiles();loadStatus()}catch(x){toast(x.message)}}
  if(t.dataset.deljob){const k=+t.dataset.deljob,names=(S._files||[]).filter(f=>parse(f.n).job===k).map(f=>f.n);if(!confirm(`Delete job ${k} (${names.length} files)?`))return;
   for(const n of names){try{await post('/api/delete',{name:n})}catch(x){toast(x.message)}}loadFiles();loadStatus()}};
 
+// ---- Viewer dialog: image, text (form feeds shown as page breaks) or a note for raw data ----
 async function view(n){const u='/prints/'+encodeURIComponent(n),ext=n.split('.').pop();$('#viewTitle').textContent=n;$('#viewDl').href=u+'?dl=1';const b=$('#viewBody');
  if(ext==='png'||ext==='bmp')b.innerHTML=`<img src="${u}" alt="${esc(n)}">`;
  else if(ext==='txt'){b.innerHTML='<pre>Loading…</pre>';const t=await (await fetch(u)).text();b.firstChild.textContent=t.replace(/\f/g,'\n────────────── page break ──────────────\n')}
@@ -190,12 +213,14 @@ async function view(n){const u='/prints/'+encodeURIComponent(n),ext=n.split('.')
  $('#viewer').showModal()}
 $('#viewClose').onclick=()=>$('#viewer').close();
 
+// ---- Prints tab buttons ----
 $('#btnTest').onclick=async()=>{try{await post('/api/testpage');toast('Self-test page sent to the printer')}catch(e){toast(e.message)}};
 $('#btnEnd').onclick=async()=>{await post('/api/endjob');toast('Finishing job…');setTimeout(()=>{loadStatus();loadFiles()},1500)};
 $('#btnDelAll').onclick=async()=>{if(!confirm('Delete all stored prints?'))return;try{const r=await post('/api/deleteall');toast(r.deleted+' files deleted');loadFiles();loadStatus()}catch(e){toast(e.message)}};
 $('#upload').onchange=async e=>{const f=e.target.files[0];if(!f)return;const fd=new FormData();fd.append('file',f,f.name);toast('Sending '+f.name+'…');
  try{await api('/api/print',{method:'POST',body:fd});toast(f.name+' sent to the printer')}catch(x){toast(x.message)}e.target.value=''};
 
+// ---- Settings: each form field's name matches a key of /api/settings ----
 const form=$('#settingsForm');
 async function loadSettings(){try{const s=await api('/api/settings');
  if(!$('#country').options.length)$('#country').innerHTML=s.countries.map((c,i)=>`<option value="${i}">${i}: ${esc(c)}</option>`).join('');
@@ -207,6 +232,7 @@ form.onsubmit=async e=>{e.preventDefault();const d={};for(const el of form.eleme
  try{await post('/api/settings',d);toast('Settings saved')}catch(x){toast(x.message)}};
 $('#btnReboot').onclick=async()=>{if(!confirm('Restart the emulator?'))return;await post('/api/reboot');toast('Restarting…')};
 
+// ---- Network: join, forget, scan (polls /api/scan until the scan is done) ----
 $('#wifiForm').onsubmit=async e=>{e.preventDefault();const d={ssid:$('#ssid').value,pass:$('#pass').value};
  try{await post('/api/wifi',d);toast('Connecting to '+d.ssid+'… watch the Connection panel for the new address')}catch(x){toast(x.message)}};
 $('#btnForget').onclick=async()=>{if(!confirm('Forget the Wi-Fi network and return to access-point mode?'))return;await post('/api/forget');toast('Access point enabled')};
@@ -216,5 +242,6 @@ $('#btnScan').onclick=async()=>{$('#nets').innerHTML='<span class="muted small">
   await new Promise(r=>setTimeout(r,700))}};
 $('#nets').onclick=e=>{const b=e.target.closest('.net');if(b){$('#ssid').value=b.dataset.ssid;$('#pass').focus()}};
 
+// ---- Start-up and periodic refresh ----
 loadStatus();loadFiles();setInterval(loadStatus,3000);setInterval(()=>{if(!$('#tab-prints').classList.contains('hidden')&&S.job&&S.job.active)loadFiles()},5000);
 </script></body></html>)HTML";
