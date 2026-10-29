@@ -15,9 +15,9 @@
 // ---- Parallel port inputs (computer -> printer) ------------------------------
 // Data bits D0-D7, from the outputs of the U1 latch. The pins are chosen to
 // suit 30-pin DevKits, which do not bring out GPIO36/39. GPIO34/35 are
-// input-only pins, which is fine here. GPIO12 is avoided: its level at reset
-// selects the flash voltage, so a data line holding it high would stop the
-// ESP32 booting. GPIO5 and GPIO14 output a brief signal while the ESP32 boots,
+// input-only pins, which is fine here. GPIO12 is not used for data: its level
+// at reset selects the flash voltage, so a data line holding it high would
+// stop the ESP32 booting (it is used for an I2S output instead, see below). GPIO5 and GPIO14 output a brief signal while the ESP32 boots,
 // so they connect to U1 through 1 kOhm resistors.
 #define PIN_D0 26
 #define PIN_D1 5
@@ -48,7 +48,15 @@
 // ---- User interface ------------------------------------------------------------
 #define PIN_LED 2            // status LED; the on-board LED of most DevKits
 #define LED_ACTIVE_HIGH 1    // 1 if the LED lights when the pin is high
-#define PIN_AUDIO 25         // printer sound: DAC1 output (must be 25 or 26)
+// Printer sound: I2S digital audio to a MAX98357 amplifier module. Any
+// output-capable GPIO will do; these are the last three free ones on a 30-pin
+// DevKit. GPIO12 and GPIO15 are boot-strapping pins, which is safe here: they
+// are only read at reset, when these pins are not yet driven and the
+// MAX98357's inputs do not pull them either way (a 10 kOhm pull-down on
+// GPIO12 is still advisable, see README.md).
+#define PIN_I2S_BCLK 15   // bit clock          -> MAX98357 BCLK
+#define PIN_I2S_LRCLK 12  // left/right (word) clock -> MAX98357 LRC
+#define PIN_I2S_DIN 25    // sample data        -> MAX98357 DIN
 #define PIN_BUTTON 23        // external "Wi-Fi reset" push button to GND
 #define PIN_BOOT_BUTTON 0    // the DevKit's BOOT button does the same
 #define BUTTON_HOLD_MS 3000  // hold time that forgets Wi-Fi and returns to access-point mode

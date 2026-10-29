@@ -25,7 +25,7 @@ from a web browser.
   upload a .prn file to print it.
 * **Wi-Fi**: an open access point `LX80-Printer` for setup (with a captive portal), then joins
   your secured network. It is also reachable as `http://lx80.local`.
-* **Printer sound** on the DAC pin, synthesised from the head pin firing, the carriage stepper,
+* **Printer sound** through a MAX98357 I2S amplifier module, synthesised from the head pin firing, the carriage stepper,
   the paper feed and the beeper. Optional real-speed mode paces the host like a real LX-80 (about 100 cps).
 * **Status LED**: slow blink = access-point mode, fast blink = connecting, steady = connected,
   flickers while print data arrives.
@@ -48,7 +48,7 @@ from a web browser.
 | /ERROR            | ESP32 → host | 21         | 15         | 32            |
 | /INIT             | host → ESP32 | 4          | 16         | 31            |
 | GND               | —            | GND        | 18 – 25    | 16, 19 – 30   |
-| Sound out (DAC1)  | output       | 25         |            |               |
+| Sound: I2S BCLK / LRCLK / DIN | output | 15 / 12 / 25 |  |              |
 | Status LED        | output       | 2 (on-board LED) |      |               |
 | Wi-Fi reset button| input        | 23 to GND (and BOOT / GPIO0) | |          |
 
@@ -56,8 +56,9 @@ The pins are defined in `src/config.h`. All of them are available on the common 
 DevKit boards as well as the 38-pin ones. GPIO 16/17 are used, so the board must be a
 WROOM module without PSRAM (WROVER modules use those pins for PSRAM).
 
-GPIO12 is deliberately left unused. It selects the flash voltage at reset, so if a data line
-held it high the ESP32 would fail to boot. GPIO5 and GPIO14 briefly output a signal while the
+GPIO12 is not used for data. It selects the flash voltage at reset, so if a data line held it
+high the ESP32 would fail to boot. It carries the sound's LRCLK output instead, which nothing
+drives at reset; a 10 kΩ pull-down from GPIO12 to GND makes sure of that. GPIO5 and GPIO14 briefly output a signal while the
 ESP32 boots. Fit a 330 Ω-1 kΩ series resistor between the level shifter and each of these two
 pins so the two outputs can't fight during that moment.
 
@@ -206,15 +207,27 @@ tolerant, so this is safe.
  Centronics pin 17 (chassis) ─────────────────────── cable shield / enclosure, if metal
  Centronics pins 18, 34, 35, 36 ─────────────────── not connected
 
- D25 (sound) ──── 1 µF ────► amplifier input (PAM8403 / LM386 module) ──► speaker
- GND ──────────────────────► amplifier ground
+ D15 ─────────────────────── MAX98357 BCLK
+ D12 ──────────●──────────── MAX98357 LRC         (10 kΩ from D12 to GND)
+ D25 ─────────────────────── MAX98357 DIN
+ VIN (5 V) ───────────────── MAX98357 VIN         (+100-470 µF to GND near the module)
+ GND ─────────────────────── MAX98357 GND
+                             MAX98357 + and − ──► speaker, 4-8 Ω
+                             MAX98357 SD, GAIN: leave unconnected
 
  D23 ──── push button ──── GND        (Wi-Fi reset; internal pull-up, hold 3 s)
  D2  ──── on-board blue LED           (external: D2 ── 330 Ω ── LED ── GND)
 ```
 
-* Power the board from USB (or 5 V into `VIN`); `VIN` then carries 5 V for U3 and U4. Never power
-  anything from the parallel port, and leave Centronics pin 18 (+5 V on a real printer) unconnected.
+* Sound: the MAX98357 converts the digital audio and drives the speaker itself, so no analogue
+  signal leaves the ESP32 for Wi-Fi noise to get into. Connect the speaker between the
+  module's + and − terminals only: it is a bridged output, and neither terminal may go to
+  GND. On the usual breakout boards, SD left open plays the average of both channels and
+  GAIN left open gives 9 dB. Set the loudness with the volume setting. Keep the speaker leads away from
+  the parallel cable.
+* Power the board from USB (or 5 V into `VIN`); `VIN` then carries 5 V for U3, U4 and the
+  MAX98357. Never power anything from the parallel port, and leave Centronics pin 18 (+5 V on
+  a real printer) unconnected.
 * The 1 kΩ resistors on `D5` and `D14` matter: those two pins briefly drive a signal while the
   ESP32 boots, and the resistor stops them fighting the level shifter. Anything from 330 Ω to
   1 kΩ will do.
@@ -247,7 +260,7 @@ If the saved network cannot be joined (wrong password, or away from home), the
 | Crop | end each page image ¼" below the last printed line instead of the full form length |
 | Top-of-form offset | paper above the first print line in each page image (default ¼"; 0, 1/6", 1/3" or ½" also available). Each image is still exactly one form long, so on a full 66-line form the last line or two continue on the next image, just as they would cross the perforation on real paper. Use 0 for such documents. |
 | Job idle time | a job (one set of files) ends after this many seconds without data |
-| Sound / volume / real speed | printer noise on GPIO25; real speed throttles the host to LX-80 speed |
+| Sound / volume / real speed | printer noise through the MAX98357; real speed throttles the host to LX-80 speed |
 | DIP switches | character set, 11"/12" forms, NLQ, condensed, auto LF, slashed zero, beeper, DC1/DC3 |
 | Host name / time zone | mDNS name and POSIX TZ string used for file times (clock comes from NTP) |
 

@@ -36,7 +36,7 @@ struct Settings {
     uint16_t jobTimeout = 10;  // seconds without data that end a print job
 
     // sound
-    bool sound = false;    // printer noise on the DAC pin
+    bool sound = false;    // printer noise through the MAX98357 amplifier
     uint8_t volume = 60;   // 0..100
     bool realtime = true;  // pace printing at the real LX-80 speed while sound is on
 
