@@ -62,7 +62,25 @@ static inline float sine(uint32_t phase) { return sineTable[phase >> (32 - SINE_
 static QueueHandle_t queue;              // MechEvents from the printer task to the synthesiser
 static volatile bool soundOn = false;    // set by configure()
 static volatile bool realtimeOn = false; // pace printing (only while sound is on)
-static volatile float gain = 0.6f;       // volume, 0..1
+static volatile float gain = 0.0f;       // output scale, 0..1, set from the volume by configure()
+
+// The volume setting is on a logarithmic (decibel) scale, because hearing is:
+// each step of the 0-100 slider changes the level by the same number of
+// decibels, so it sounds like the same change in loudness anywhere along the
+// slider. 100 is full scale (0 dB), each step down is VOLUME_RANGE_DB / 100
+// quieter, and 0 is silence. With a 50 dB range, 80 is -10 dB (gain 0.32),
+// 60 is -20 dB (0.1) and 1 is -49.5 dB (0.0034).
+static constexpr float VOLUME_RANGE_DB = 50.0f;
+
+// Converts a 0-100 volume to a linear gain: dB = (volume - 100) * range / 100,
+// gain = 10^(dB / 20). It runs only when the settings change, never per
+// sample, so the exact powf() costs nothing worth approximating.
+static float volumeToGain(uint8_t volume) {
+    if (volume == 0) return 0.0f;
+    if (volume > 100) volume = 100;
+    float db = (volume - 100) * (VOLUME_RANGE_DB / 100.0f);
+    return powf(10.0f, db / 20.0f);
+}
 
 // The emulator's MechSink. Runs in the printer task.
 class QueueSink : public MechSink {
@@ -332,7 +350,7 @@ void begin() {
 }
 
 void configure(bool sound, uint8_t volume, bool realtime) {
-    gain = (volume > 100 ? 100 : volume) / 100.0f;
+    gain = volumeToGain(volume);
     soundOn = sound;
     realtimeOn = sound && realtime;  // pacing needs the sound to be playing
 }

@@ -10,7 +10,7 @@ namespace audio {
 
 // Sets up the I2S output and starts the synthesiser task on core 0.
 void begin();
-// sound: output on/off; volume: 0-100; realtime: pace printing at LX-80
+// sound: output on/off; volume: 0-100, logarithmic (0.5 dB per step, 0 = silent); realtime: pace printing at LX-80
 // speed (only effective while sound is on). Takes effect immediately.
 void configure(bool sound, uint8_t volume, bool realtime);
 // The sink to give the emulator (EscpPrinter::setMechSink).

@@ -29,7 +29,7 @@ void settingsLoad() {
     s.jobTimeout = p.getUShort("jobto", 10);
 
     s.sound = p.getBool("snd", false);
-    s.volume = p.getUChar("vol", 60);
+    s.volume = p.getUChar("vol", 75);
     s.realtime = p.getBool("rt", true);
 
     DipSwitches& d = s.dip;

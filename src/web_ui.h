@@ -226,8 +226,10 @@ async function loadSettings(){try{const s=await api('/api/settings');
  if(!$('#country').options.length)$('#country').innerHTML=s.countries.map((c,i)=>`<option value="${i}">${i}: ${esc(c)}</option>`).join('');
  for(const el of form.elements){if(!el.name||!(el.name in s))continue;const v=s[el.name];
   if(el.type==='checkbox')el.checked=v;else if(el.tagName==='SELECT'&&typeof v==='boolean')el.value=v?'1':'0';else el.value=v}
- $('#volOut').textContent=form.volume.value}catch(e){toast(e.message)}}
-form.volume.oninput=()=>$('#volOut').textContent=form.volume.value;
+ showVol()}catch(e){toast(e.message)}}
+// Volume is logarithmic, 0.5 dB per step (see VOLUME_RANGE_DB in audio.cpp): show the level in dB too.
+function showVol(){const v=+form.volume.value;$('#volOut').textContent=v?`${v} (${v==100?'0':((v-100)/2).toFixed(1).replace('.0','')} dB)`:'0 (off)'}
+form.volume.oninput=showVol;
 form.onsubmit=async e=>{e.preventDefault();const d={};for(const el of form.elements){if(!el.name)continue;d[el.name]=el.type==='checkbox'?(el.checked?1:0):el.value}
  try{await post('/api/settings',d);toast('Settings saved')}catch(x){toast(x.message)}};
 $('#btnReboot').onclick=async()=>{if(!confirm('Restart the emulator?'))return;await post('/api/reboot');toast('Restarting…')};
