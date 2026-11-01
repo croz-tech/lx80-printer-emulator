@@ -74,7 +74,8 @@
 #define AP_SSID "LX80-Printer"                 // open access point used for setup
 #define DEFAULT_HOSTNAME "lx80"                // reachable as http://lx80.local
 #define DEFAULT_TZ "GMT0BST,M3.5.0/1,M10.5.0"  // UK time; POSIX TZ string, changeable in Settings
-#define STA_CONNECT_TIMEOUT_MS 20000           // if the saved network is not joined by then, the access point starts as well
+#define STA_CONNECT_TIMEOUT_MS 40000           // if the saved network is not joined by then, the access point starts as well
+                                               // (some routers take over 20 s to accept the ESP32 after a restart)
 #define AP_LINGER_MS 60000                     // keep the access point up this long after joining the network
 
 // ---- Storage ----------------------------------------------------------------------

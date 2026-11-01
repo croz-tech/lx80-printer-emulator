@@ -258,7 +258,7 @@ both:
 5. *Prints* → *Print self-test page* checks everything without the legacy computer.
 
 If the saved network cannot be joined (wrong password, or away from home), the
-`LX80-Printer` access point comes back automatically after 20 s so you can reconfigure.
+`LX80-Printer` access point comes back automatically after 40 s so you can reconfigure.
 
 ## Settings
 
