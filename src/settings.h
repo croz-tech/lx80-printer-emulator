@@ -53,3 +53,7 @@ void settingsSaveWifi();  // writes the Wi-Fi credentials only
 // Returns the number for a new print job (1-99999, then back to 1) and saves
 // it, so job numbers and file names carry on after a restart.
 uint32_t settingsNextJobNumber();
+// Gives job number `n` back, so that the next job reuses it. Used when a job
+// is discarded because it printed nothing. Does nothing unless `n` is the
+// number most recently handed out.
+void settingsReleaseJobNumber(uint32_t n);

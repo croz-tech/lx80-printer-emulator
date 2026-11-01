@@ -94,3 +94,10 @@ uint32_t settingsNextJobNumber() {
     p.end();
     return n;
 }
+
+void settingsReleaseJobNumber(uint32_t n) {
+    Preferences p;
+    p.begin(NS, false);
+    if (p.getUInt("jobno", 0) == n) p.putUInt("jobno", n - 1);  // 1 goes back to 0, which also gives 1 next
+    p.end();
+}

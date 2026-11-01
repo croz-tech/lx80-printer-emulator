@@ -225,9 +225,20 @@ void begin() {
     gpio_intr_enable((gpio_num_t)PIN_STROBE);
     gpio_intr_enable((gpio_num_t)PIN_INIT);
 
-    // A flip-flop powers up in either state. Clear it so BUSY starts low.
-    // Anything the computer sent while the ESP32 was starting is lost, as it
-    // would be with a printer that was still switching on.
+    // Configuring the pins and interrupts can itself produce a false /STROBE
+    // (or /INIT) edge, which would start a one-byte "job" at every boot. Give
+    // any such edge time to be handled, then throw away whatever arrived.
+    // Anything the computer sent while the ESP32 was starting is lost too, as
+    // it would be with a printer that was still switching on.
+    delay(10);
+    portENTER_CRITICAL(&mux);
+    tail = head;
+    received = 0;
+    lastStrobeUs = 0;
+    portEXIT_CRITICAL(&mux);
+
+    // A flip-flop powers up in either state, and the false edge above may
+    // have set it. Clear it so BUSY starts low.
     clearBusyFlipFlop();
 }
 
@@ -299,7 +310,7 @@ void inject(const uint8_t* data, size_t len) {
         size_t n = 0;
         portENTER_CRITICAL(&mux);
         while (n < len && freeSpace() > HOLD_FREE * 2) {
-            ring[head & (RING - 1)] = data[n++];
+            ring[head & (RING - 1)] = INJECTED | data[n++];
             head = head + 1;
         }
         portEXIT_CRITICAL(&mux);

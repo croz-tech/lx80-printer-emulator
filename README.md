@@ -158,6 +158,16 @@ high to computers whose port outputs can only pull low. Pulling up to 3V3 instea
 computer's 5 V high push current into the ESP32's 3.3 V supply. The 74LVC245 inputs are 5 V
 tolerant, so this is safe.
 
+A computer that is switched off but still connected can hold these lines low, and plugging the
+cable in or out, or switching the computer on or off, can glitch /STROBE. The firmware copes with
+both:
+
+- A "job" that puts nothing on paper, such as a few stray bytes, is discarded. Its files are
+  deleted and its job number is reused.
+- The self-test page and files printed from the web page ignore /AUTOFEED, so they are never
+  double-spaced by the state of the computer's port.
+- Empty files left behind by a restart in the middle of a job are deleted at start-up.
+
 ### Status outputs: U3, 74HCT245 (VCC = 5 V)
 
 ```
@@ -259,7 +269,7 @@ If the saved network cannot be joined (wrong password, or away from home), the
 | Save raw | `jobNNNNN.prn`: the exact bytes received |
 | Crop | end each page image ¼" below the last printed line instead of the full form length |
 | Top-of-form offset | paper above the first print line in each page image (default ¼"; 0, 1/6", 1/3" or ½" also available). Each image is still exactly one form long, so on a full 66-line form the last line or two continue on the next image, just as they would cross the perforation on real paper. Use 0 for such documents. |
-| Job idle time | a job (one set of files) ends after this many seconds without data |
+| Job idle time | a job (one set of files) ends after this many seconds without data; a job that printed nothing is discarded |
 | Sound / volume / real speed | printer noise through the MAX98357; volume is logarithmic, 0.5 dB per step (100 = full, 80 = −10 dB, 0 = off, default 75); real speed throttles the host to LX-80 speed |
 | DIP switches | character set, 11"/12" forms, NLQ, condensed, auto LF, slashed zero, beeper, DC1/DC3 |
 | Host name / time zone | mDNS name and POSIX TZ string used for file times (clock comes from NTP) |
