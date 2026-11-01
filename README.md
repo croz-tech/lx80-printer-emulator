@@ -270,7 +270,7 @@ If the saved network cannot be joined (wrong password, or away from home), the
 | Crop | end each page image ¼" below the last printed line instead of the full form length |
 | Top-of-form offset | paper above the first print line in each page image (default ¼"; 0, 1/6", 1/3" or ½" also available). Each image is still exactly one form long, so on a full 66-line form the last line or two continue on the next image, just as they would cross the perforation on real paper. Use 0 for such documents. |
 | Job idle time | a job (one set of files) ends after this many seconds without data; a job that printed nothing is discarded |
-| Sound / volume / real speed | printer noise through the MAX98357; volume is logarithmic, 0.5 dB per step (100 = full, 80 = −10 dB, 0 = off, default 75); real speed throttles the host to LX-80 speed |
+| Sound / volume / real speed | printer noise through the MAX98357; volume is logarithmic, 0.4 dB per step over a 40 dB range (100 = full, 75 = −10 dB, 50 = −20 dB, 0 = off, default 75); real speed throttles the host to LX-80 speed |
 | DIP switches | character set, 11"/12" forms, NLQ, condensed, auto LF, slashed zero, beeper, DC1/DC3 |
 | Host name / time zone | mDNS name and POSIX TZ string used for file times (clock comes from NTP) |
 

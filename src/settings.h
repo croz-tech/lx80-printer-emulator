@@ -37,7 +37,7 @@ struct Settings {
 
     // sound
     bool sound = false;    // printer noise through the MAX98357 amplifier
-    uint8_t volume = 75;   // 0..100, logarithmic: 0.5 dB per step, 75 = -12.5 dB
+    uint8_t volume = 75;   // 0..100, logarithmic: 0.4 dB per step, 75 = -10 dB
     bool realtime = true;  // pace printing at the real LX-80 speed while sound is on
 
     // the LX-80's DIP switches, which set its power-on defaults

@@ -68,9 +68,10 @@ static volatile float gain = 0.0f;       // output scale, 0..1, set from the vol
 // each step of the 0-100 slider changes the level by the same number of
 // decibels, so it sounds like the same change in loudness anywhere along the
 // slider. 100 is full scale (0 dB), each step down is VOLUME_RANGE_DB / 100
-// quieter, and 0 is silence. With a 50 dB range, 80 is -10 dB (gain 0.32),
-// 60 is -20 dB (0.1) and 1 is -49.5 dB (0.0034).
-static constexpr float VOLUME_RANGE_DB = 50.0f;
+// quieter, and 0 is silence. With a 40 dB range, 75 is -10 dB (gain 0.32),
+// 50 is -20 dB (0.1) and 1 is -39.6 dB (0.0105). A wider range made the lower
+// part of the slider too quiet to be useful.
+static constexpr float VOLUME_RANGE_DB = 40.0f;
 
 // Converts a 0-100 volume to a linear gain: dB = (volume - 100) * range / 100,
 // gain = 10^(dB / 20). It runs only when the settings change, never per
