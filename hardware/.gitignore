@@ -1,0 +1,41 @@
+# ==========================================
+# KiCad 10 Recommended Gitignore Configuration
+# ==========================================
+
+# --- Core Temporary & Auto-Save Files ---
+*.000
+*.bak
+*.bck
+*.tmp
+*~
+_autosave-*
+\#auto_saved_files\#
+fp-info-cache
+
+# --- KiCad Dynamic Backups ---
+# Prevents git history bloat from KiCad's automatic layout/schematic backups
+*-backups/
+*.kicad_pcb-bak
+*.kicad_sch-bak
+*.sch-bak
+
+# --- Local Project Settings (Crucial for KiCad 10) ---
+# Contains window placements, theme overrides, and active workspace preferences.
+# Should be excluded so team members don't overwrite each other's view options.
+*.kicad_prl
+
+# --- Intermediary Outputs (Optional but highly recommended) ---
+# Netlists are entirely embedded in modern KiCad project files; separate files are redundant.
+*.net
+
+# Autorouter files (if exporting to external packages)
+*.dsn
+*.ses
+
+# --- Production & Rendering Outputs (Keep your repo small) ---
+# Exclude standard directory structures generated during plotting or BOM creation
+[Bb][Oo][Mm]/
+[Gg][Ee][Rr][Bb][Ee][Rr]/
+[Pp][Dd][Ff]/
+*.xml
+*.csv

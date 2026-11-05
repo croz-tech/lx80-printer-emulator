@@ -1,0 +1,4 @@
+(sym_lib_table
+	(version 7)
+	(lib (name "lx80-printer-emulator") (type "KiCad") (uri "${KIPRJMOD}/lx80-printer-emulator.kicad_sym") (options "") (descr ""))
+)
