@@ -44,10 +44,19 @@ namespace parport {
 // the 0-255 range of data bytes, which is why the buffer holds uint16_t.
 constexpr uint16_t INIT_MARKER = 0x100;
 
+// Flag added to bytes that were put in the ring buffer by inject() (the
+// self-test page and files printed from the web page) rather than received
+// from the computer. The printer task uses it to ignore the computer's
+// /AUTO FEED XT line for those bytes: they did not come from the computer, and
+// with the computer switched off or unplugged that line can read as asserted,
+// which would double-space the page. The data byte is in the low 8 bits.
+constexpr uint16_t INJECTED = 0x200;
+
 // Sets up the pins and interrupts and clears the BUSY flip-flop.
 void begin();
 
-// Copies up to `max` entries (data bytes, or INIT_MARKER) out of the ring
+// Copies up to `max` entries (data bytes, possibly flagged INJECTED, or
+// INIT_MARKER) out of the ring
 // buffer. Never blocks; returns 0 when the buffer is empty.
 int read(uint16_t* out, int max);
 

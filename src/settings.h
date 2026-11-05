@@ -36,8 +36,8 @@ struct Settings {
     uint16_t jobTimeout = 10;  // seconds without data that end a print job
 
     // sound
-    bool sound = false;    // printer noise on the DAC pin
-    uint8_t volume = 60;   // 0..100
+    bool sound = false;    // printer noise through the MAX98357 amplifier
+    uint8_t volume = 75;   // 0..100, logarithmic: 0.4 dB per step, 75 = -10 dB
     bool realtime = true;  // pace printing at the real LX-80 speed while sound is on
 
     // the LX-80's DIP switches, which set its power-on defaults
@@ -53,3 +53,7 @@ void settingsSaveWifi();  // writes the Wi-Fi credentials only
 // Returns the number for a new print job (1-99999, then back to 1) and saves
 // it, so job numbers and file names carry on after a restart.
 uint32_t settingsNextJobNumber();
+// Gives job number `n` back, so that the next job reuses it. Used when a job
+// is discarded because it printed nothing. Does nothing unless `n` is the
+// number most recently handed out.
+void settingsReleaseJobNumber(uint32_t n);

@@ -29,7 +29,7 @@ void settingsLoad() {
     s.jobTimeout = p.getUShort("jobto", 10);
 
     s.sound = p.getBool("snd", false);
-    s.volume = p.getUChar("vol", 60);
+    s.volume = p.getUChar("vol", 75);
     s.realtime = p.getBool("rt", true);
 
     DipSwitches& d = s.dip;
@@ -93,4 +93,11 @@ uint32_t settingsNextJobNumber() {
     p.putUInt("jobno", n);
     p.end();
     return n;
+}
+
+void settingsReleaseJobNumber(uint32_t n) {
+    Preferences p;
+    p.begin(NS, false);
+    if (p.getUInt("jobno", 0) == n) p.putUInt("jobno", n - 1);  // 1 goes back to 0, which also gives 1 next
+    p.end();
 }

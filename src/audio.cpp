@@ -10,9 +10,12 @@
 // the carriage stepper motor steps, when each column of pins fires and when
 // the paper-feed motor turns, and mixes the corresponding noises.
 //
-// The samples go to the ESP32's built-in 8-bit DAC on PIN_AUDIO through the
-// I2S peripheral, whose DMA plays them at exactly RATE samples per second
-// without CPU involvement.
+// The samples go out as 16-bit I2S digital audio to a MAX98357 module, which
+// converts them and drives the speaker itself. The ESP32's I2S peripheral and
+// its DMA send them at exactly RATE samples per second without CPU
+// involvement. (The ESP32's built-in 8-bit DAC was used at first, but its
+// analogue output picks up the ESP32's supply noise, especially from Wi-Fi,
+// which was audible even in silence.)
 //
 // Real-speed printing: because playback runs at true LX-80 speed, the queue
 // empties no faster than a real printer would print. If the emulator is made
@@ -59,7 +62,26 @@ static inline float sine(uint32_t phase) { return sineTable[phase >> (32 - SINE_
 static QueueHandle_t queue;              // MechEvents from the printer task to the synthesiser
 static volatile bool soundOn = false;    // set by configure()
 static volatile bool realtimeOn = false; // pace printing (only while sound is on)
-static volatile float gain = 0.6f;       // volume, 0..1
+static volatile float gain = 0.0f;       // output scale, 0..1, set from the volume by configure()
+
+// The volume setting is on a logarithmic (decibel) scale, because hearing is:
+// each step of the 0-100 slider changes the level by the same number of
+// decibels, so it sounds like the same change in loudness anywhere along the
+// slider. 100 is full scale (0 dB), each step down is VOLUME_RANGE_DB / 100
+// quieter, and 0 is silence. With a 40 dB range, 75 is -10 dB (gain 0.32),
+// 50 is -20 dB (0.1) and 1 is -39.6 dB (0.0105). A wider range made the lower
+// part of the slider too quiet to be useful.
+static constexpr float VOLUME_RANGE_DB = 40.0f;
+
+// Converts a 0-100 volume to a linear gain: dB = (volume - 100) * range / 100,
+// gain = 10^(dB / 20). It runs only when the settings change, never per
+// sample, so the exact powf() costs nothing worth approximating.
+static float volumeToGain(uint8_t volume) {
+    if (volume == 0) return 0.0f;
+    if (volume > 100) volume = 100;
+    float db = (volume - 100) * (VOLUME_RANGE_DB / 100.0f);
+    return powf(10.0f, db / 20.0f);
+}
 
 // The emulator's MechSink. Runs in the printer task.
 class QueueSink : public MechSink {
@@ -217,15 +239,17 @@ static volatile bool synthBusy = false;
 // them to the I2S driver, which waits while its DMA buffers are full; that
 // wait is what keeps the task in step with the playback rate.
 static void audioTask(void*) {
-    // The DAC is fed 16-bit stereo frames, but only the top 8 bits of the
-    // channel for PIN_AUDIO are used. Both channels get the same value.
-    static uint16_t frames[BLOCK * 2];
+    // Stereo frames of signed 16-bit samples, left then right. Both channels
+    // get the same value; a MAX98357 with its SD pin pulled high (as on the
+    // usual breakout boards) plays the average of the two.
+    static int16_t frames[BLOCK * 2];
     bool i2sRunning = false;
     int idleBlocks = 0;
 
-    // Stops the I2S clock and DMA while there is nothing to play. Silence is
-    // written first so the DAC rests at mid-scale rather than on the last
-    // sample.
+    // Stops the I2S clocks and DMA while there is nothing to play. The DMA
+    // buffers are filled with silence first, so that playback ends cleanly
+    // rather than repeating the last block, and so that it starts with
+    // silence next time. With no clocks the MAX98357 has nothing to play.
     auto stopI2s = [&]() {
         if (!i2sRunning) return;
         i2s_zero_dma_buffer(I2S_NUM_0);
@@ -268,8 +292,8 @@ static void audioTask(void*) {
             float s = synth.sample() * g;
             if (s > 1.0f) s = 1.0f;
             if (s < -1.0f) s = -1.0f;
-            // -1..1 to the DAC's 0..255, placed in the top byte of the frame.
-            uint16_t v = (uint16_t)((uint8_t)(128 + s * 127.0f)) << 8;
+            // -1..1 to a signed 16-bit sample.
+            int16_t v = (int16_t)(s * 32767.0f);
             frames[2 * i] = v;
             frames[2 * i + 1] = v;
         }
@@ -294,32 +318,31 @@ void begin() {
     sineTable = (float*)malloc(sizeof(float) << SINE_BITS);
     for (int i = 0; i < (1 << SINE_BITS); i++) sineTable[i] = sinf(TWO_PI_F * i / (1 << SINE_BITS));
 
-    // I2S0 in "built-in DAC" mode: instead of driving external pins, it feeds
-    // the ESP32's own DACs on GPIO25 (right channel) and GPIO26 (left).
+    // I2S0 as a standard (Philips) I2S transmitter, 16-bit stereo, as the
+    // MAX98357 expects. It derives everything it needs from BCLK and LRCLK,
+    // so no master clock (MCLK) pin is used. (Left at its default, the MCLK
+    // pin would be GPIO0, the BOOT button.)
     i2s_config_t cfg = {};
-    cfg.mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX | I2S_MODE_DAC_BUILT_IN);
+    cfg.mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX);
     cfg.sample_rate = RATE;
     cfg.bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT;
     cfg.channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT;
-    cfg.communication_format = I2S_COMM_FORMAT_STAND_MSB;
+    cfg.communication_format = I2S_COMM_FORMAT_STAND_I2S;
     cfg.intr_alloc_flags = 0;
     cfg.dma_buf_count = 4;     // 4 x 16 ms of buffered sound
     cfg.dma_buf_len = BLOCK;
-    // With the default PLL_D2 clock the divider cannot reach 16 kHz in DAC
-    // mode and the driver silently runs about 5.5x too fast (measured). The
-    // audio PLL (APLL) gives the exact rate.
+    // The audio PLL (APLL) gives exactly RATE; the default clock source only
+    // approximates some rates.
     cfg.use_apll = true;
     i2s_driver_install(I2S_NUM_0, &cfg, 0, nullptr);
-    i2s_set_pin(I2S_NUM_0, nullptr);  // nullptr = built-in DAC, no external pins
-    // Enable only the DAC on PIN_AUDIO; the other DAC pin stays free for
-    // other use (GPIO26 carries data bit D0).
-#if PIN_AUDIO == 25
-    i2s_set_dac_mode(I2S_DAC_CHANNEL_RIGHT_EN);
-#elif PIN_AUDIO == 26
-    i2s_set_dac_mode(I2S_DAC_CHANNEL_LEFT_EN);
-#else
-#error "PIN_AUDIO must be a DAC pin (25 or 26)"
-#endif
+
+    i2s_pin_config_t pins = {};
+    pins.mck_io_num = I2S_PIN_NO_CHANGE;  // no MCLK
+    pins.bck_io_num = PIN_I2S_BCLK;
+    pins.ws_io_num = PIN_I2S_LRCLK;
+    pins.data_out_num = PIN_I2S_DIN;
+    pins.data_in_num = I2S_PIN_NO_CHANGE;  // transmit only
+    i2s_set_pin(I2S_NUM_0, &pins);
     i2s_zero_dma_buffer(I2S_NUM_0);
     i2s_stop(I2S_NUM_0);  // started when there is something to play
 
@@ -328,7 +351,7 @@ void begin() {
 }
 
 void configure(bool sound, uint8_t volume, bool realtime) {
-    gain = (volume > 100 ? 100 : volume) / 100.0f;
+    gain = volumeToGain(volume);
     soundOn = sound;
     realtimeOn = sound && realtime;  // pacing needs the sound to be playing
 }

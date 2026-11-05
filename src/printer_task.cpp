@@ -14,6 +14,8 @@
 
 #include <LittleFS.h>
 
+#include <vector>
+
 #include "audio.h"
 #include "config.h"
 #include "core/escp_printer.h"
@@ -68,6 +70,7 @@ static volatile bool settingsChanged = false;  // DIP switches changed on the we
 static volatile bool storageFull = false;      // waiting for flash space (paper out)
 static volatile uint32_t jobNumber = 0, jobBytes = 0, jobsCompleted = 0;
 static volatile uint16_t jobPages = 0;
+static bool jobInked = false;  // ink reached the paper during this job
 static char prefix[16] = "";  // "jobNNNNN", the start of every file name of the job
 
 // Settings are copied at the start of a job, so that changing them on the web
@@ -105,6 +108,7 @@ class JobPages : public PageListener {
 public:
     // Returns false to discard the page (images off, or no room).
     bool pageBegin() override {
+        jobInked = true;  // called only when a page gets its first ink
         if (!jSaveImage) return false;
         if (!waitForSpace(jFormat == IMG_BMP ? BMP_PAGE_RESERVE : PNG_PAGE_RESERVE)) return false;
         char path[48];
@@ -155,6 +159,7 @@ static void startJob() {
     snprintf(prefix, sizeof(prefix), "job%05u", (unsigned)jobNumber);
     jobBytes = 0;
     jobPages = 0;
+    jobInked = false;
     rawLen = 0;
 
     // The text file is opened now; image files are opened page by page by
@@ -187,6 +192,21 @@ static void endJob() {
     rawFile.close();
     active = false;
     endRequested = false;
+
+    // A job that put nothing on paper is discarded: its raw file (and any
+    // empty text file) is deleted and its job number is given back for the
+    // next job. Such "jobs" are typically a few stray bytes caused by the
+    // cable being plugged in or out, or by the computer being switched on or
+    // off, which glitches /STROBE.
+    if (!jobInked && textWriter.bytesWritten() == 0) {
+        for (const char* ext : {".txt", ".prn"}) {
+            String path = String(PRINTS_DIR "/") + prefix + ext;
+            if (LittleFS.exists(path)) LittleFS.remove(path);  // remove() logs an error if it is missing
+        }
+        settingsReleaseJobNumber(jobNumber);
+        Serial.printf("Job %s discarded: %u byte(s), nothing printed\n", prefix, (unsigned)jobBytes);
+        return;
+    }
     jobsCompleted = jobsCompleted + 1;
 
     // One summary line on the serial console, including how the parallel-port
@@ -219,18 +239,22 @@ static void task(void*) {
         int n = parport::read(buf, 128);
         if (n > 0) {
             if (!active) startJob();
-            emu->setAutoFeedLine(parport::autoFeedAsserted());
+            // /AUTO FEED XT applies only to bytes from the computer, not to
+            // bytes injected from the web page (see parport::INJECTED).
+            bool autoFeed = parport::autoFeedAsserted();
             for (int i = 0; i < n; i++) {
                 uint16_t v = buf[i];
                 if (v == parport::INIT_MARKER) {  // the computer pulsed /INIT
                     emu->initSignal();
                     continue;
                 }
+                emu->setAutoFeedLine(autoFeed && !(v & parport::INJECTED));
+                uint8_t b = (uint8_t)v;  // the data byte, without the flag
                 if (jSaveRaw) {
-                    rawBuf[rawLen++] = (uint8_t)v;
+                    rawBuf[rawLen++] = b;
                     if (rawLen == sizeof(rawBuf)) rawFlush();
                 }
-                emu->feed((uint8_t)v);
+                emu->feed(b);
                 jobBytes = jobBytes + 1;
             }
             lastData = millis();
@@ -266,7 +290,25 @@ static void task(void*) {
     }
 }
 
+// Deletes empty files left in the prints folder. A job's text and raw files
+// are created when the job starts, so a restart part-way through a job (a
+// power cut, a reset, a firmware update) can leave them behind with nothing in
+// them. Called once at start-up, before any job can be running.
+static void removeEmptyFiles() {
+    File dir = LittleFS.open(PRINTS_DIR);
+    if (!dir) return;
+    std::vector<String> empty;  // collected first: deleting while listing is unsafe
+    for (File f = dir.openNextFile(); f; f = dir.openNextFile())
+        if (!f.isDirectory() && f.size() == 0) empty.push_back(f.name());
+    dir.close();
+    for (const String& name : empty) {
+        LittleFS.remove(String(PRINTS_DIR "/") + name);
+        Serial.printf("Removed empty file %s\n", name.c_str());
+    }
+}
+
 void begin() {
+    removeEmptyFiles();
     static EscpPrinter printerInstance(raster);
     emu = &printerInstance;
     raster.setListener(&jobPagesListener);
