@@ -33,6 +33,21 @@ static bool mdnsOn = false;  // the <hostname>.local name is being announced
 static DNSServer dns;        // captive-portal DNS, only while the access point runs
 static uint32_t stateSince = 0, connectedSince = 0, lastRetry = 0;  // millis() timestamps
 
+// While joining, the attempt is restarted this often. The Wi-Fi driver retries
+// by itself only after some kinds of failure: after others (often seen just
+// after a hard reset, when the router still holds the board's previous
+// connection) it gives up and would wait for the fallback retry a minute later.
+static constexpr uint32_t JOIN_RETRY_MS = 8000;
+
+// Logs why the network connection failed or dropped, e.g. "AUTH_EXPIRE" or
+// "NO_AP_FOUND", to help diagnose Wi-Fi problems on the serial console.
+static void onWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
+    if (event != ARDUINO_EVENT_WIFI_STA_DISCONNECTED) return;
+    uint8_t reason = info.wifi_sta_disconnected.reason;
+    Serial.printf("Wi-Fi: not connected, reason %u (%s)\n", reason,
+                  WiFi.disconnectReasonName((wifi_err_reason_t)reason));
+}
+
 // Starts the open setup access point. A DNS server answers every name with
 // the ESP32's own address, so phones and laptops that check for internet
 // access on joining are sent to the setup page (a "captive portal").
@@ -59,6 +74,10 @@ static void stopAP() {
 // keeps trying in the background; loop() watches the result.
 static void startSTA() {
     WiFi.mode(apOn ? WIFI_AP_STA : WIFI_STA);
+    // Power saving makes the radio doze between beacons, which delays every
+    // packet by up to a few hundred milliseconds and makes the web page slow.
+    // The board is mains powered, so keep the radio awake.
+    WiFi.setSleep(false);
     WiFi.setAutoReconnect(true);
     WiFi.begin(g_settings.ssid.c_str(), g_settings.pass.c_str());
     state = ST_CONNECTING;
@@ -87,6 +106,12 @@ void begin() {
     // to, because they are kept with the other settings (settings.cpp).
     WiFi.persistent(false);
     WiFi.setHostname(g_settings.hostname.c_str());
+    // Where several access points share the network name (a mesh system or a
+    // range extender), search every channel and join the strongest. The
+    // default fast search joins the first one found, which may be the weakest.
+    WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+    WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+    WiFi.onEvent(onWiFiEvent);
     if (g_settings.ssid.isEmpty()) {
         startAP();
         state = ST_AP_ONLY;
@@ -116,6 +141,11 @@ void loop() {
                 startAP();
                 state = ST_FALLBACK;
                 lastRetry = now;
+            } else if (now - lastRetry > JOIN_RETRY_MS) {
+                // Start the attempt again in case the driver has given up.
+                lastRetry = now;
+                WiFi.disconnect(false);
+                WiFi.begin(g_settings.ssid.c_str(), g_settings.pass.c_str());
             }
             break;
 
@@ -136,7 +166,7 @@ void loop() {
             led::setMode(led::LED_CONNECTED);
             if (!conn) {
                 state = ST_CONNECTING;
-                stateSince = now;
+                stateSince = lastRetry = now;  // let the driver's own reconnect go first
                 Serial.println("Connection lost, reconnecting");
             } else if (apOn && now - connectedSince > AP_LINGER_MS && WiFi.softAPgetStationNum() == 0) {
                 stopAP();
