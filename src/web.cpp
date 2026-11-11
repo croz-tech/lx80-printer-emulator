@@ -73,9 +73,35 @@ static String jsonStr(const String& s) {
 // A bool as a JSON literal.
 static const char* b(bool v) { return v ? "true" : "false"; }
 
+// Writes all `n` bytes to the browser. WiFiClient::write() can accept only
+// part of the data when the network is slow, and WebServer drops the rest, so
+// this keeps sending the remainder. It gives up if the browser disconnects or
+// nothing can be sent for 10 s. Returns false if it gave up.
+static bool writeAll(WiFiClient& client, const uint8_t* data, size_t n) {
+    uint32_t lastProgress = millis();
+    size_t off = 0;
+    while (off < n) {
+        if (!client.connected() || millis() - lastProgress > 10000) return false;
+        size_t w = client.write(data + off, n - off);
+        if (w > 0) {
+            off += w;
+            lastProgress = millis();
+        } else {
+            delay(5);
+        }
+    }
+    return true;
+}
+
+// Sends a JSON reply. The headers go through WebServer; the body is written
+// with writeAll() so a slow link cannot cut it short (a truncated settings
+// reply once left the settings form blank).
 static void sendJson(const String& body, int code = 200) {
     server.sendHeader("Cache-Control", "no-store");
-    server.send(code, "application/json", body);
+    server.setContentLength(body.length());
+    server.send(code, "application/json", "");
+    WiFiClient client = server.client();
+    writeAll(client, (const uint8_t*)body.c_str(), body.length());
 }
 
 static void sendOk() { sendJson("{\"ok\":true}"); }
@@ -110,9 +136,15 @@ static long argInt(const char* name, long current, long lo, long hi) {
 // ---- Request handlers ---------------------------------------------------------
 
 // The page is stored in flash (PROGMEM) and sent as it is.
+// The page is a constant in flash, which the ESP32 can read directly, so it is
+// sent with writeAll() like the JSON replies.
 static void handleIndex() {
     server.sendHeader("Cache-Control", "no-cache");
-    server.send_P(200, "text/html", INDEX_HTML);
+    size_t n = strlen_P(INDEX_HTML);
+    server.setContentLength(n);
+    server.send(200, "text/html", "");
+    WiFiClient client = server.client();
+    writeAll(client, (const uint8_t*)INDEX_HTML, n);
 }
 
 // Everything the Status tab shows, refreshed by the page every few seconds.
@@ -351,33 +383,18 @@ static const char* contentType(const String& name) {
     return "application/octet-stream";
 }
 
-// Sends a file's contents to the browser.
-// WebServer::streamFile() drops the rest of a chunk when the network only
-// accepts part of it, which truncated downloads; this keeps sending the
-// remainder. It gives up if the browser disconnects or nothing can be sent
-// for 10 s. The buffer is allocated per download because static RAM is
-// nearly full.
+// Sends a file's contents to the browser, a chunk at a time through
+// writeAll() (WebServer::streamFile() truncated downloads on a slow link).
+// The buffer is allocated per download because static RAM is nearly full.
 static void sendBody(File& f) {
     constexpr size_t CHUNK = 1460;
     std::unique_ptr<uint8_t[]> mem(new (std::nothrow) uint8_t[CHUNK]);
     uint8_t* buf = mem.get();
     if (!buf) return;
     WiFiClient client = server.client();
-    uint32_t lastProgress = millis();
     for (;;) {
         int n = f.read(buf, CHUNK);
-        if (n <= 0) return;
-        int off = 0;
-        while (off < n) {
-            if (!client.connected() || millis() - lastProgress > 10000) return;
-            size_t w = client.write(buf + off, n - off);
-            if (w > 0) {
-                off += w;
-                lastProgress = millis();
-            } else {
-                delay(5);
-            }
-        }
+        if (n <= 0 || !writeAll(client, buf, n)) return;
     }
 }
 

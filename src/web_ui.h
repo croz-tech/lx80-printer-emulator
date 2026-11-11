@@ -153,12 +153,18 @@ dialog::backdrop{background:#0008}
 const $=s=>document.querySelector(s);
 // ---- Helpers ----
 // S: the last /api/status reply. busyFiles: a file-list request is in flight.
-let S={},busyFiles=false;
+// S is replaced by every status poll, so state that must persist lives in its own variables:
+// fileList is the list last shown on the Prints tab, lastActive whether a job was running.
+let S={},busyFiles=false,fileList=[],lastActive;
 // toast(): a short message at the bottom of the screen.
 // api()/post(): fetch JSON, throwing the server's error message on failure.
 // kb(): human-readable size. esc(): HTML-escape. rows(): fill a two-column table.
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),2600)}
-async function api(p,o){const r=await fetch(p,o);let j={};try{j=await r.json()}catch(e){}if(!r.ok)throw new Error(j.error||r.statusText);return j}
+// Fetches a JSON API. A reply that is not valid JSON (typically cut off by a poor Wi-Fi link) is an error,
+// never an empty object: callers such as the settings form must not mistake it for real data.
+async function api(p,o){const r=await fetch(p,o);const t=await r.text();let j={};
+ if(t){try{j=JSON.parse(t)}catch(e){throw new Error('Incomplete reply from the printer; please try again')}}
+ if(!r.ok)throw new Error(j.error||r.statusText);return j}
 const post=(p,d)=>api(p,{method:'POST',body:new URLSearchParams(d||{})});
 function kb(n){return n>=1048576?(n/1048576).toFixed(2)+' MB':n>=1024?(n/1024).toFixed(1)+' KB':n+' B'}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
@@ -181,19 +187,20 @@ async function loadStatus(){try{S=await api('/api/status')}catch(e){$('#chipNet'
  document.querySelectorAll('.hn').forEach(e=>e.textContent=n.hostname);document.querySelectorAll('.apn').forEach(e=>e.textContent=n.apSsid);
  rows('#netTable',[['State',esc(n.state)],['Network',n.ssid?esc(n.ssid):'<span class="muted">not configured</span>'],['Address',n.sta?`<a href="http://${n.ip}/">${n.ip}</a> · <a href="http://${esc(n.hostname)}.local/">${esc(n.hostname)}.local</a>`:'—'],['Signal',n.sta?n.rssi+' dBm':'—'],['Access point',n.ap?`${esc(n.apSsid)} (open) · ${n.apIp}`:'off']]);
  rows('#statusTable',[['Firmware',S.version],['Uptime',dur(S.uptime)],['Clock',S.time||'<span class="muted">not set (needs internet)</span>'],['Bytes received',S.rxBytes.toLocaleString()],['Receive buffer',S.buffered+' bytes'],['Current job',j.active?`#${j.number}: ${j.bytes.toLocaleString()} bytes, ${j.pages} page image(s)`:'none'],['Jobs since start',j.completed],['Paper-out signal',S.paperOut?'<b style="color:var(--warn)">asserted</b>':'clear'],['Free memory',kb(S.heap)]]);
- if(j.active!==S._lastActive){S._lastActive=j.active;if(!$('#tab-prints').classList.contains('hidden'))loadFiles()}}
+ if(j.active!==lastActive){lastActive=j.active;if(!$('#tab-prints').classList.contains('hidden'))loadFiles()}}
 
 // ---- Prints: group files into jobs by name (jobNNNNN-pNN.ext), newest first ----
 function parse(n){const m=n.match(/^job(\d+)(?:-p(\d+))?\.(\w+)$/);return m?{job:+m[1],page:m[2]?+m[2]:0,ext:m[3]}:{job:0,page:0,ext:n.split('.').pop()}}
 async function loadFiles(){if(busyFiles)return;busyFiles=true;try{const files=await api('/api/files');const jobs={};
  for(const f of files){const p=parse(f.n);(jobs[p.job]=jobs[p.job]||[]).push(Object.assign(f,p))}
  const keys=Object.keys(jobs).map(Number).sort((a,b)=>b-a);
+ fileList=files;
  if(!keys.length){$('#jobs').innerHTML='<span class="muted">No prints stored yet. Print something from the host computer, or use “Print self-test page”.</span>';return}
  $('#jobs').innerHTML=keys.map(k=>{const fl=jobs[k].sort((a,b)=>(a.ext==='txt')-(b.ext==='txt')||a.page-b.page||a.n.localeCompare(b.n));
   const t=Math.max(...fl.map(f=>f.t)),size=fl.reduce((a,f)=>a+f.s,0),busy=fl.some(f=>f.busy);
   const date=t>1600000000?new Date(t*1000).toLocaleString():'';
   return `<div class="job"><div class="jobhead"><b>${k?'Job '+k:'Other files'}</b><span class="small muted">${esc(date)} · ${kb(size)}${busy?' · printing…':''}</span><span style="flex:1"></span>${busy?'':`<button class="linkbtn small" data-deljob="${k}">Delete job</button>`}</div><div class="files">${fl.map(fileCard).join('')}</div></div>`}).join('');
- S._files=files}catch(e){$('#jobs').textContent='Could not load files: '+e.message}finally{busyFiles=false}}
+ }catch(e){$('#jobs').textContent='Could not load files: '+e.message}finally{busyFiles=false}}
 function fileCard(f){const u='/prints/'+encodeURIComponent(f.n),label=f.page?`Page ${f.page}`:f.ext==='txt'?'Text':f.ext==='prn'?'Raw data':f.n;
  const prev=f.ext==='png'&&!f.busy?`<img class="thumb" loading="lazy" src="${u}" data-view="${esc(f.n)}" alt="${label}">`:`<div class="icon" data-view="${esc(f.n)}">${esc(f.ext.toUpperCase())}</div>`;
  return `<div class="file">${prev}<div><b>${label}</b> <span class="muted">${kb(f.s)}</span></div><div class="acts"><a href="${u}?dl=1" download>Download</a>${f.busy?'':`<button class="linkbtn" data-del="${esc(f.n)}">Delete</button>`}</div></div>`}
@@ -202,7 +209,7 @@ function fileCard(f){const u='/prints/'+encodeURIComponent(f.n),label=f.page?`Pa
 $('#jobs').onclick=async e=>{const t=e.target;
  if(t.dataset.view)return view(t.dataset.view);
  if(t.dataset.del){if(!confirm('Delete '+t.dataset.del+'?'))return;try{await post('/api/delete',{name:t.dataset.del});loadFiles();loadStatus()}catch(x){toast(x.message)}}
- if(t.dataset.deljob){const k=+t.dataset.deljob,names=(S._files||[]).filter(f=>parse(f.n).job===k).map(f=>f.n);if(!confirm(`Delete job ${k} (${names.length} files)?`))return;
+ if(t.dataset.deljob){const k=+t.dataset.deljob,names=fileList.filter(f=>parse(f.n).job===k).map(f=>f.n);if(!confirm(`Delete job ${k} (${names.length} files)?`))return;
   for(const n of names){try{await post('/api/delete',{name:n})}catch(x){toast(x.message)}}loadFiles();loadStatus()}};
 
 // ---- Viewer dialog: image, text (form feeds shown as page breaks) or a note for raw data ----
@@ -222,15 +229,18 @@ $('#upload').onchange=async e=>{const f=e.target.files[0];if(!f)return;const fd=
 
 // ---- Settings: each form field's name matches a key of /api/settings ----
 const form=$('#settingsForm');
-async function loadSettings(){try{const s=await api('/api/settings');
+// The form may only be saved once the current settings have been loaded into it: saving sends every field,
+// so a form left at its blank defaults would overwrite the real settings. Until then Save is disabled.
+const saveBtn=form.querySelector('[type=submit]');let settingsLoaded=false;saveBtn.disabled=true;
+async function loadSettings(){try{const s=await api('/api/settings');if(!Array.isArray(s.countries))throw new Error('Incomplete settings from the printer; please try again');
  if(!$('#country').options.length)$('#country').innerHTML=s.countries.map((c,i)=>`<option value="${i}">${i}: ${esc(c)}</option>`).join('');
  for(const el of form.elements){if(!el.name||!(el.name in s))continue;const v=s[el.name];
   if(el.type==='checkbox')el.checked=v;else if(el.tagName==='SELECT'&&typeof v==='boolean')el.value=v?'1':'0';else el.value=v}
- showVol()}catch(e){toast(e.message)}}
+ showVol();settingsLoaded=true;saveBtn.disabled=false}catch(e){toast('Could not load settings: '+e.message)}}
 // Volume is logarithmic, 0.4 dB per step (see VOLUME_RANGE_DB in audio.cpp): show the level in dB too.
 function showVol(){const v=+form.volume.value;$('#volOut').textContent=v?`${v} (${v==100?'0':((v-100)*0.4).toFixed(1).replace('.0','')} dB)`:'0 (off)'}
 form.volume.oninput=showVol;
-form.onsubmit=async e=>{e.preventDefault();const d={};for(const el of form.elements){if(!el.name)continue;d[el.name]=el.type==='checkbox'?(el.checked?1:0):el.value}
+form.onsubmit=async e=>{e.preventDefault();if(!settingsLoaded)return toast('Settings not loaded yet; open the Settings tab again');const d={};for(const el of form.elements){if(!el.name)continue;d[el.name]=el.type==='checkbox'?(el.checked?1:0):el.value}
  try{await post('/api/settings',d);toast('Settings saved')}catch(x){toast(x.message)}};
 $('#btnReboot').onclick=async()=>{if(!confirm('Restart the emulator?'))return;await post('/api/reboot');toast('Restarting…')};
 
