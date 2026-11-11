@@ -274,6 +274,37 @@ If the saved network cannot be joined (wrong password, or away from home), the
 | DIP switches | character set, 11"/12" forms, NLQ, condensed, auto LF, slashed zero, beeper, DC1/DC3 |
 | Host name / time zone | mDNS name and POSIX TZ string used for file times (clock comes from NTP) |
 
+### Time zone
+
+The time zone is a POSIX TZ string. It gives the standard-time name and offset, then optionally the
+daylight-saving name and the rules for when it starts and ends. The offset is *west* of UTC, so
+places east of Greenwich have a minus sign. The default is UK time. Some common ones:
+
+| Location | TZ string |
+|---|---|
+| UK (London) | `GMT0BST,M3.5.0/1,M10.5.0` |
+| Central Europe (Paris, Berlin, Rome) | `CET-1CEST,M3.5.0,M10.5.0/3` |
+| US Eastern (New York) | `EST5EDT,M3.2.0,M11.1.0` |
+| US Central (Chicago) | `CST6CDT,M3.2.0,M11.1.0` |
+| US Mountain (Denver) | `MST7MDT,M3.2.0,M11.1.0` |
+| Arizona (no daylight saving) | `MST7` |
+| US Pacific (San Francisco, Los Angeles) | `PST8PDT,M3.2.0,M11.1.0` |
+| India | `IST-5:30` |
+| Japan | `JST-9` |
+| Australia Eastern (Sydney, Melbourne) | `AEST-10AEDT,M10.1.0,M4.1.0/3` |
+| New Zealand | `NZST-12NZDT,M9.5.0,M4.1.0/3` |
+
+For anywhere else:
+
+- **On Linux or macOS**, the string is the last line of the zone's file in the system time zone
+  database. For example, `tail -n1 /usr/share/zoneinfo/America/Los_Angeles` prints the Pacific
+  string. Zone names follow the `Region/City` pattern; `ls /usr/share/zoneinfo` lists them.
+- **Online**, the [posix_tz_db](https://github.com/nayarsystems/posix_tz_db) project publishes a
+  table (`zones.csv`, also as JSON) that maps every `Region/City` zone name to its POSIX string.
+
+Paste the string into the time zone setting and save; it takes effect at once. An empty setting
+returns to UK time.
+
 ## Flashing the prebuilt firmware
 
 Ready-to-flash binaries are in `firmware/` (checksums in `firmware/SHA256SUMS`):
