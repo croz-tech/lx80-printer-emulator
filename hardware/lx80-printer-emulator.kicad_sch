@@ -6,9 +6,10 @@
 	(paper "USLetter")
 	(title_block
 		(title "LX-80 Printer Emulator")
-		(date "2026-10-29")
-		(rev "1.00")
+		(date "2026-11-21")
+		(rev "1.01")
 		(company "steve@croz.co.uk")
+		(comment 1 "V1.01: DIN/GAIN swap fixed")
 	)
 	(lib_symbols
 		(symbol "74xx:74HCT74"
@@ -4162,7 +4163,7 @@
 				(pin input line
 					(at -8.89 0 0)
 					(length 2.54)
-					(name "GAIN"
+					(name "DIN"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -4180,7 +4181,7 @@
 				(pin input line
 					(at -8.89 -2.54 0)
 					(length 2.54)
-					(name "DIN"
+					(name "GAIN"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -4424,6 +4425,12 @@
 		(uuid "752b634a-285d-4308-8c6c-123bd1d05baa")
 	)
 	(junction
+		(at 198.12 128.27)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "76120b0e-f9fb-49ef-a248-93fdfaefcf45")
+	)
+	(junction
 		(at 64.77 125.73)
 		(diameter 0)
 		(color 0 0 0 0)
@@ -4560,12 +4567,6 @@
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "ea2f36d6-cfc4-47de-b49a-191b6b44a403")
-	)
-	(junction
-		(at 198.12 125.73)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "ee0ebd4c-9190-4c85-9e97-cb8d21214d62")
 	)
 	(junction
 		(at 190.5 138.43)
@@ -4951,16 +4952,6 @@
 	)
 	(wire
 		(pts
-			(xy 198.12 125.73) (xy 201.93 125.73)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "17e47f87-aa64-420d-8df5-db9ccc62a228")
-	)
-	(wire
-		(pts
 			(xy 97.79 40.64) (xy 152.4 40.64)
 		)
 		(stroke
@@ -5281,16 +5272,6 @@
 	)
 	(wire
 		(pts
-			(xy 194.31 125.73) (xy 194.31 128.27)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "3c22d3fc-b6f7-4f7e-a5ad-0eae58cef6b8")
-	)
-	(wire
-		(pts
 			(xy 190.5 120.65) (xy 201.93 120.65)
 		)
 		(stroke
@@ -5408,16 +5389,6 @@
 			(type default)
 		)
 		(uuid "42088654-b3b9-462c-b5ba-110eee03ae4b")
-	)
-	(wire
-		(pts
-			(xy 194.31 128.27) (xy 201.93 128.27)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "42e0ddcf-57b7-4256-ab80-b583bd05923e")
 	)
 	(wire
 		(pts
@@ -6081,7 +6052,7 @@
 	)
 	(wire
 		(pts
-			(xy 198.12 119.38) (xy 198.12 125.73)
+			(xy 198.12 119.38) (xy 198.12 128.27)
 		)
 		(stroke
 			(width 0)
@@ -6421,16 +6392,6 @@
 	)
 	(wire
 		(pts
-			(xy 198.12 125.73) (xy 198.12 129.54)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "b5349ae9-11e6-459e-8252-89fe2a24c646")
-	)
-	(wire
-		(pts
 			(xy 99.06 115.57) (xy 121.92 115.57)
 		)
 		(stroke
@@ -6548,6 +6509,26 @@
 			(type default)
 		)
 		(uuid "bbb327d8-1e9c-4246-b498-33eee94d5e95")
+	)
+	(wire
+		(pts
+			(xy 198.12 128.27) (xy 201.93 128.27)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "bdc5eb0d-cb7b-4763-9bbe-b0a0fb34be93")
+	)
+	(wire
+		(pts
+			(xy 198.12 128.27) (xy 198.12 129.54)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "bdfa9f2f-1547-4a9e-b284-504ff06d969b")
 	)
 	(wire
 		(pts
@@ -6821,7 +6802,7 @@
 	)
 	(wire
 		(pts
-			(xy 147.32 125.73) (xy 194.31 125.73)
+			(xy 147.32 125.73) (xy 201.93 125.73)
 		)
 		(stroke
 			(width 0)
