@@ -26,3 +26,6 @@ If you are using Bambu Studio then load the .3MF files directly.  If not then no
 | Lid with speaker ring text.stl                    | Text positive for alternative color                 |
 | light pipe.stl                                    | Window for observing on board LEDs                  |
 | base.m3f, lid.m3f, light pipe.m3f                 | Project files for loading directly into BambuStudio |
+
+## Assembly
+Insert the PCB into the enclosure base with connector J1 through the main hole, and the button (if fitted) accessible through the opposite hole. Secure the PCB down with 4x self-tapping screws.  Plug in the ESP-32 module so the USB connector is accessible through the side hole (ensure the headers are not offset). Screw the loudspeaker to the inside of the lid using 2x self-tapping screws.  Wire the loudspeaker to the audio module screw terminals using a short length of wire (it's mono so the polarity is unimportant).  Clip the lid into place (can be removed by squeezing the sides and using a plastic spudger front/rear to release)
