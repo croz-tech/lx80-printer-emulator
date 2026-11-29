@@ -3,6 +3,9 @@ This is a 3d printable enclosure for the LX80 emulator.  Can be easily printed i
 The lid is press-fit but can be removed by squeezing the sides and using a spudger or similar at the front/rear edge to release the keys.  The text is a separate .STL file (Lid with speaker ring text.stl). This and the lid itself (Lid with speaker ring_fixed.stl) should be loaded as a pair for a multi-color print.
 The file light pipe.stl should be printed separately in translucent filament and press-fits into the window area.
 
+## Parts
+Aside from PLA or PETG in two colors + clear you will need 6x off, 3mm x 6mm long, self tapping screws e.g from https://a.co/d/0iuxC93j
+
 ## General workflow
 The enclosure itself is created using https://easyenclosure.org/ The file you want to load into that tool is enclosure.json
 However the generated .STL files contained some errors when loading into Bambu Studio, so you can use https://www.formware.co/onlinestlrepair to fix them.
