@@ -34,6 +34,10 @@ from a web browser.
 * **Out of storage** is reported to the host as *paper out* (PE high, /ERROR low, SLCT low,
   and BUSY stays high after the next byte), so the computer waits; printing resumes when you delete prints from the web page.
 
+## Additional Documentation
+* While the circuit is explained below, more information on the schematic, PCB and parts list are in [hardware.md](./hardware/hardware.md)
+* For a 3d printable enclosure see [case.md](./case/case.md)
+
 ## Pin assignment (ESP32 DevKit / WROOM-32, 30- or 38-pin)
 
 | Signal            | Direction    | ESP32 GPIO | DB-25 (PC) | Centronics-36 |
