@@ -23,6 +23,7 @@ The PCB Layout is within 100x100mm, so convenient for low-cost production.  Whil
 | J1             | 1   | Centronics 36W female right angle                      | Anchor Electronics              |
 | D1 (opt)       | 1   | Green LED, 3mm                                         | Anchor Electronics              |
 | SW1 (opt)      | 1   | Right angle push button                                | Anchor Electronics              |
+| - (opt))       | 1   | Loudspeaker (4R, 5W, 36mm dia, 40mm lug-lug for mount) | Anchor Electronics              |
 
 Plus some 1x15 pin female headers for the ESP32 e.g. https://a.co/d/0hCp4vWm (you can pull out the pin at way 16 then snip down with cutters)
 For parts marked 'Generic SMT' I use parts from the Adafruit 0805 Resistor/Capacitor book https://mou.sr/4jjQk0O
@@ -34,3 +35,4 @@ For parts marked 'Anchor Electronics' I source these locally from https://anchor
 * Amazon https://a.co/d/0izFkrWu will probably work for U5 (seems to have the right pinout and USB C) but has not been tested and uses a different USB-serial interface
 * NEVER FIT BOTH R8 AND R9 SIMULTANEOUSLY
 * The centroncis connector J1 is TE Connectivity part 1-1734044-1 but is getting difficult to source in 1's (others may fit the same footprint)
+* The loudspeaker can be any small type but these are the dimensions of the part to fit the 3d printed case
