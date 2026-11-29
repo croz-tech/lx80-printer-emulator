@@ -52,4 +52,4 @@ Tips for the SMD parts:
 
 You can then proceed to add the through hole parts, the large connector being last.
 
-When you're done with assembly, instructions on [flashing](../#flashing-the-prebuilt-firmware) the ESP-32 are on the main page.
+When you're done with assembly, instructions on [flashing](https://github.com/croz-tech/lx80-printer-emulator/#flashing-the-prebuilt-firmware) the ESP-32 are on the main page.
